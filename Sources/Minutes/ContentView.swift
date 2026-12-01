@@ -7,6 +7,7 @@ struct ContentView: View {
   @Bindable var model: AppModel
   @Environment(\.openSettings) private var openSettings
   @Environment(\.openRecorder) private var openRecorder
+  @ViewState private var transcriptUnderToolbar = false
   @ViewState private var showSpeakers = false
   @ViewState private var sidebarVisibility: NavigationSplitViewVisibility = .all
   @ViewState private var isNarrowWindow = false
@@ -42,7 +43,8 @@ struct ContentView: View {
         // Keep inspector presentation from renegotiating the sidebar's width.
         .navigationSplitViewColumnWidth(min: 320, ideal: 550)
     }
-    .toolbarBackgroundVisibility(Visibility.hidden, for: ToolbarPlacement.windowToolbar)
+    .onPreferenceChange(TranscriptUnderToolbar.self) { transcriptUnderToolbar = $0 }
+    .toolbarBackgroundVisibility(transcriptUnderToolbar ? .visible : .hidden, for: .windowToolbar)
     // Before and during capture an editable name field stands in for the title. The
     // title stays, empty, because removing it also drops the trailing toolbar layout.
     .navigationTitle(showsNameField ? "" : model.selectedMeeting?.title ?? "")
@@ -176,6 +178,7 @@ struct ContentView: View {
         }
       }
     }.listStyle(.sidebar)
+      .modifier(SidebarToolbarScrollEdge())
       .navigationSplitViewColumnWidth(min: 230, ideal: 280, max: 380)
       .modifier(SidebarFooter(meetingCount: model.meetings.count, openSettings: { openSettings() }))
       .overlay {
@@ -324,7 +327,7 @@ struct ContentView: View {
     }
     .padding(.horizontal, 20).padding(.vertical, 14)
     .frame(maxWidth: 520)
-    .controlSurface(cornerRadius: 32, clearGlass: true)
+    .controlSurface(cornerRadius: 32)
     .padding(.horizontal, 24).padding(.bottom, 16)
   }
 
@@ -407,6 +410,7 @@ private struct MeetingNameField: View {
 }
 
 private struct TranscriptView: View {
+  @State private var isScrolled = false
   @Bindable var model: AppModel
   let meeting: Meeting
   @Binding var showSpeakers: Bool
@@ -667,14 +671,20 @@ private struct TranscriptView: View {
             }.id(utterance.id)
           }
         }.padding(28).padding(.bottom, 100).frame(maxWidth: 860).frame(maxWidth: .infinity)
-      }.background {
+      }
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentOffset.y + geometry.contentInsets.top > 0.5
+      } action: { _, scrolled in
+        isScrolled = scrolled
+      }
+      .preference(key: TranscriptUnderToolbar.self, value: isScrolled)
+      .background {
         Color(nsColor: .windowBackgroundColor)
         if !matches.isEmpty {
           // Mail's find presentation keeps matches white against a dimmed document.
           Color.black.opacity(0.22)
         }
       }
-      .clipped()
       .safeAreaInset(edge: .top, spacing: 0) {
         if isFindVisible {
           VStack(spacing: 0) {
@@ -695,7 +705,7 @@ private struct TranscriptView: View {
         if !model.isRecording && !model.isBusy {
           TranscriptPlaybackControls(model: model, meeting: meeting)
             .padding(.horizontal, 20).padding(.vertical, 12)
-            .frame(maxWidth: 680).controlSurface(cornerRadius: 32, clearGlass: true)
+            .frame(maxWidth: 680).controlSurface(cornerRadius: 32)
             .padding(.horizontal, 24).padding(.bottom, 16)
         }
       }
@@ -730,6 +740,56 @@ private struct TranscriptView: View {
         passageToRename = nil
       }
     }
+  }
+}
+
+private struct TranscriptUnderToolbar: PreferenceKey {
+  static let defaultValue = false
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    value = value || nextValue()
+  }
+}
+
+private struct SidebarToolbarBlur: NSViewRepresentable {
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    view.wantsLayer = true
+    if let filter = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 9]) {
+      view.layer?.backgroundFilters = [filter]
+    }
+    return view
+  }
+
+  func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private struct SidebarToolbarScrollEdge: ViewModifier {
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @State private var isScrolled = false
+
+  func body(content: Content) -> some View {
+    content
+      .safeAreaInset(edge: .top, spacing: 0) {
+        Group {
+          if !reduceTransparency {
+            SidebarToolbarBlur()
+              .ignoresSafeArea(.container, edges: .top)
+              .frame(height: 0)
+          } else {
+            Color.clear.frame(height: 0)
+              .background(.bar, ignoresSafeAreaEdges: .top)
+          }
+        }
+        .overlay(alignment: .bottom) { Divider() }
+        .opacity(isScrolled ? 1 : 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+      }
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentOffset.y + geometry.contentInsets.top > 0.5
+      } action: { _, scrolled in
+        isScrolled = scrolled
+      }
   }
 }
 
