@@ -70,6 +70,11 @@ final class RecorderSettings {
     didSet { defaults.set(automaticallyStopMeet, forKey: "automaticallyStopMeet") }
   }
 
+  static let autoStopDelays = [0, 5, 10, 15, 30, 60]
+  var autoStopDelaySeconds: Int {
+    didSet { defaults.set(autoStopDelaySeconds, forKey: "autoStopDelaySeconds") }
+  }
+
   var layout: RecorderLayout {
     didSet { defaults.set(layout.rawValue, forKey: Self.layoutKey) }
   }
@@ -88,6 +93,8 @@ final class RecorderSettings {
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     automaticallyStopMeet = defaults.bool(forKey: "automaticallyStopMeet")
+    let delay = defaults.object(forKey: "autoStopDelaySeconds") as? Int
+    autoStopDelaySeconds = delay.flatMap { Self.autoStopDelays.contains($0) ? $0 : nil } ?? 5
     layout = defaults.string(forKey: Self.layoutKey).flatMap(RecorderLayout.init) ?? .full
     // No value yet: the default shortcut. An empty value: cleared on purpose.
     if let data = defaults.data(forKey: Self.shortcutKey) {
@@ -143,6 +150,13 @@ struct RecorderSettingsView: View {
     Form {
       Section {
         Toggle("Automatically stop and transcribe", isOn: $settings.automaticallyStopMeet)
+        if settings.automaticallyStopMeet {
+          Picker("Wait before stopping", selection: $settings.autoStopDelaySeconds) {
+            ForEach(RecorderSettings.autoStopDelays, id: \.self) { seconds in
+              Text("\(seconds) seconds").tag(seconds)
+            }
+          }
+        }
       } header: {
         Text("When a call ends")
       } footer: {

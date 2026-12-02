@@ -35,6 +35,11 @@ private func defaults() -> UserDefaults {
   let store = defaults()
   let fresh = RecorderSettings(defaults: store)
   #expect(!fresh.automaticallyStopMeet)
+  #expect(fresh.autoStopDelaySeconds == 5)
+  fresh.autoStopDelaySeconds = 0
+  #expect(RecorderSettings(defaults: store).autoStopDelaySeconds == 0)
+  fresh.autoStopDelaySeconds = 30
+  #expect(RecorderSettings(defaults: store).autoStopDelaySeconds == 30)
   fresh.automaticallyStopMeet = true
   #expect(RecorderSettings(defaults: store).automaticallyStopMeet)
   #expect(fresh.layout == .full)

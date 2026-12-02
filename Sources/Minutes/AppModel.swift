@@ -343,9 +343,9 @@ final class AppModel {
 
   private func sampleMeetEnd() {
     meetEnd.observe(capture.callStreams, at: ProcessInfo.processInfo.systemUptime)
-    switch meetEnd.action(
-      automaticallyStop: RecorderSettings.shared.automaticallyStopMeet, displayed: meetEndReminderID)
-    {
+    let settings = RecorderSettings.shared
+    let delay = settings.automaticallyStopMeet ? settings.autoStopDelaySeconds : nil
+    switch meetEnd.action(autoStopDelay: delay, displayed: meetEndReminderID) {
     case .stop: stop()
     case .withdraw: clearMeetEndNotice()
     case .show(let id):
