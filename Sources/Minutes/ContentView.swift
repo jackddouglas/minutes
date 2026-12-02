@@ -764,6 +764,7 @@ private struct SidebarToolbarBlur: NSViewRepresentable {
 }
 
 private struct SidebarToolbarScrollEdge: ViewModifier {
+  @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var isScrolled = false
 
@@ -780,7 +781,9 @@ private struct SidebarToolbarScrollEdge: ViewModifier {
               .background(.bar, ignoresSafeAreaEdges: .top)
           }
         }
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .top) {
+          Rectangle().fill(.separator).frame(height: 1 / displayScale)
+        }
         .opacity(isScrolled ? 1 : 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
