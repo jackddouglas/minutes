@@ -13,8 +13,15 @@ struct MeetEndDetector {
     case withdraw, stop, show(UUID)
   }
 
-  func action(automaticallyStop: Bool, displayed: UUID?) -> Action? {
-    if automaticallyStop, quietSince != nil, !keptRecording { return .stop }
+  func action(autoStopDelay: Int?, displayed: UUID?) -> Action? {
+    if let autoStopDelay {
+      if let quietSince, let lastSample, !keptRecording,
+        lastSample - quietSince >= Double(autoStopDelay)
+      {
+        return .stop
+      }
+      return displayed == nil ? nil : .withdraw
+    }
     if let reminderID {
       return reminderID == displayed ? nil : .show(reminderID)
     }

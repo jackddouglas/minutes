@@ -15,7 +15,7 @@ private let quiet = CallStreams(input: false, output: false)
   detector.observe(quiet, at: 47)
   #expect(detector.reminderID != nil)
   detector.keepRecording()
-  #expect(detector.action(automaticallyStop: true, displayed: nil) == nil)
+  #expect(detector.action(autoStopDelay: 5, displayed: nil) == nil)
   for t in 48...87 { detector.observe(quiet, at: Double(t)) }
   #expect(detector.reminderID == nil)
 }
@@ -51,16 +51,16 @@ func meetEndResumedStreamWithdrawsAndRearms(_ resumed: CallStreams) {
 @Test func automaticStopUsesFirstInactiveSample() {
   var detector = MeetEndDetector()
   detector.observe(quiet, at: 0)
-  #expect(detector.action(automaticallyStop: true, displayed: nil) == nil)
+  #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
   detector.observe(CallStreams(input: true, output: false), at: 1)
-  #expect(detector.action(automaticallyStop: true, displayed: nil) == nil)
+  #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
   detector.observe(CallStreams(input: false, output: true), at: 2)
-  #expect(detector.action(automaticallyStop: true, displayed: nil) == nil)
+  #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
   detector.observe(quiet, at: 3)
-  #expect(detector.action(automaticallyStop: true, displayed: nil) == .stop)
-  #expect(detector.action(automaticallyStop: false, displayed: nil) == nil)
+  #expect(detector.action(autoStopDelay: 0, displayed: nil) == .stop)
+  #expect(detector.action(autoStopDelay: nil, displayed: nil) == nil)
   detector.observe(nil, at: 4)
-  #expect(detector.action(automaticallyStop: true, displayed: nil) == nil)
+  #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
 }
 
 @Test func automaticStopTakesEffectEvenAfterReminderWasDelivered() throws {
@@ -68,10 +68,28 @@ func meetEndResumedStreamWithdrawsAndRearms(_ resumed: CallStreams) {
   detector.observe(speaking, at: 0)
   for t in 1...6 { detector.observe(quiet, at: Double(t)) }
   let id = try #require(detector.reminderID)
-  #expect(detector.action(automaticallyStop: false, displayed: nil) == .show(id))
-  #expect(detector.action(automaticallyStop: false, displayed: id) == nil)
-  #expect(detector.action(automaticallyStop: true, displayed: id) == .stop)
-  #expect(detector.action(automaticallyStop: true, displayed: nil) == .stop)
+  #expect(detector.action(autoStopDelay: nil, displayed: nil) == .show(id))
+  #expect(detector.action(autoStopDelay: nil, displayed: id) == nil)
+  #expect(detector.action(autoStopDelay: 5, displayed: id) == .stop)
+  #expect(detector.action(autoStopDelay: 5, displayed: nil) == .stop)
   detector.observe(speaking, at: 7)
-  #expect(detector.action(automaticallyStop: true, displayed: id) == .withdraw)
+  #expect(detector.action(autoStopDelay: 5, displayed: id) == .withdraw)
+}
+
+@Test(arguments: [CallStreams(input: true, output: false), CallStreams(input: false, output: true)])
+func automaticStopWaitsAgainAfterReconnection(_ resumed: CallStreams) {
+  var detector = MeetEndDetector()
+  detector.observe(speaking, at: 0)
+  for t in 1...10 {
+    detector.observe(quiet, at: Double(t))
+    #expect(detector.action(autoStopDelay: 10, displayed: nil) == nil)
+  }
+  detector.observe(resumed, at: 11)
+  #expect(detector.action(autoStopDelay: 10, displayed: nil) == nil)
+  for t in 12...21 {
+    detector.observe(quiet, at: Double(t))
+    #expect(detector.action(autoStopDelay: 10, displayed: nil) == nil)
+  }
+  detector.observe(quiet, at: 22)
+  #expect(detector.action(autoStopDelay: 10, displayed: nil) == .stop)
 }
