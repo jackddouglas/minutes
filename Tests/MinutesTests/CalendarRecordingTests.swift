@@ -38,6 +38,11 @@ import Testing
   model.recordingSystemSpeakers = 3
   #expect(model.recordingSystemSpeakers == 3)
 
+  model.consumeRecordingDraft()
+  #expect(model.title.isEmpty)
+  #expect(model.preparedCalendarMeeting == nil)
+  #expect(model.calendarMonitor.recordingMeetingID == event.id)
+
   model.newMeeting()
   #expect(model.recordingSystemSpeakers == 0)
   #expect(model.title.isEmpty)

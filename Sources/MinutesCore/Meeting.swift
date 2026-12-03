@@ -137,7 +137,12 @@ public enum MarkdownExporter {
     if let summary = meeting.currentSummary {
       lines += ["## Summary", "", summary.markdown, ""]
     }
-    lines += ["## Transcript", ""]
+    lines.append(transcript(meeting))
+    return lines.joined(separator: "\n")
+  }
+
+  static func transcript(_ meeting: Meeting) -> String {
+    var lines = ["## Transcript", ""]
     for utterance in meeting.utterances.sorted(by: { $0.start < $1.start }) {
       lines += [
         "**\(escape(meeting.name(for: utterance)))** · \(timestamp(utterance.start))",
@@ -229,7 +234,11 @@ public struct MeetingStore: Sendable {
       at: directory, includingPropertiesForKeys: nil
     )
     .filter { $0.pathExtension == "json" }
-    .map { try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: $0)) }
+    .map { url in
+      var meeting = try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: url))
+      meeting.upgradeLegacySummaryDigest()
+      return meeting
+    }
     .sorted { $0.date > $1.date }
   }
 }

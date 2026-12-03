@@ -320,15 +320,20 @@ final class AppModel {
         recordingLevels = RecordingLevels()
         isRecording = true
         // The speakers menu keeps showing the chosen count, disabled, until the recording ends.
-        calendarMonitor.recordingMeetingID = preparedCalendarMeeting?.id
+        consumeRecordingDraft()
         watchMeetEnd(for: meeting.id)
-        preparedCalendarMeeting = nil
         status = "Recording app audio and your microphone"
       } catch {
         self.error = error.localizedDescription
         status = "Recording could not start"
       }
     }
+  }
+
+  func consumeRecordingDraft() {
+    calendarMonitor.recordingMeetingID = preparedCalendarMeeting?.id
+    preparedCalendarMeeting = nil
+    title = ""
   }
 
   private func watchMeetEnd(for id: UUID) {
