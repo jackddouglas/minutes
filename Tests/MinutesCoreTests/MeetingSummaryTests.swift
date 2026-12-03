@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 
@@ -34,4 +35,27 @@ import Testing
   #expect(!String(decoding: data, as: UTF8.self).contains("summary"))
   #expect(try JSONDecoder().decode(Meeting.self, from: data).summary == nil)
   #expect(!MarkdownExporter.render(meeting).contains("## Summary"))
+}
+
+@Test(arguments: [false, true])
+func existingSummarySurvivesRenameOnlyWhenTranscriptMatches(edited: Bool) throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = MeetingStore(directory: directory)
+  var meeting = Meeting(
+    title: "Stand-up", utterances: [.init(speaker: "A", start: 0, end: 3, text: "Ship Friday.")])
+  let oldExport = MarkdownExporter.render(meeting)
+  var summary = MeetingSummary(markdown: "Ship Friday.", meeting: meeting, model: "test")
+  summary.inputDigest = SHA256.hash(data: Data(oldExport.utf8)).map { String(format: "%02x", $0) }
+    .joined()
+  meeting.summary = summary
+  if edited { meeting.utterances[0].text = "Ship Monday." }
+  try store.save(meeting)
+
+  var loaded = try #require(store.load().first)
+  loaded.title = "Planning"
+  try store.save(loaded)
+  let renamed = try #require(store.load().first)
+  #expect(renamed.currentSummary?.markdown == (edited ? nil : summary.markdown))
+  #expect(MarkdownExporter.render(renamed).contains("## Summary") == !edited)
 }

@@ -17,13 +17,26 @@ public struct MeetingSummary: Codable, Equatable, Sendable {
 
 extension Meeting {
   public var summaryInput: String {
-    var transcript = self
-    transcript.summary = nil
-    return MarkdownExporter.render(transcript)
+    MarkdownExporter.transcript(self)
   }
 
   public var summaryInputDigest: String {
-    SHA256.hash(data: Data(summaryInput.utf8)).map { String(format: "%02x", $0) }.joined()
+    "transcript:" + Self.digest(summaryInput)
+  }
+
+  mutating func upgradeLegacySummaryDigest() {
+    guard let saved = summary, !saved.inputDigest.hasPrefix("transcript:") else { return }
+    var original = self
+    original.summary = nil
+    // Older releases hashed the entire Markdown export, including the title.
+    if saved.inputDigest == Self.digest(MarkdownExporter.render(original)) {
+      let digest = summaryInputDigest
+      summary?.inputDigest = digest
+    }
+  }
+
+  private static func digest(_ input: String) -> String {
+    SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
   public var currentSummary: MeetingSummary? {

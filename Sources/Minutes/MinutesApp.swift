@@ -1,4 +1,5 @@
 import AppKit
+import MinutesCore
 import SwiftUI
 
 // Explicitly select the stable property wrapper. The macOS 27 beta SDK also
@@ -48,6 +49,13 @@ struct MinutesApp: App {
           .disabled(model.isBusy || model.isRecording)
       }
       CommandGroup(after: .pasteboard) {
+        Button("Copy Meeting as Markdown") {
+          guard let meeting = model.selectedMeeting else { return }
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(MarkdownExporter.render(meeting), forType: .string)
+        }
+        .keyboardShortcut("c", modifiers: [.command, .shift])
+        .disabled(model.selectedMeeting?.isTranscribed != true)
         Button("Move Meeting to Trash…") { model.meetingToDelete = model.selectedMeeting }
           .keyboardShortcut(.delete, modifiers: .command)
           .disabled(model.selectedMeeting == nil || model.isBusy || model.isRecording)
