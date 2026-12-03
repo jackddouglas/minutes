@@ -250,6 +250,7 @@ final class AppModel {
   func unloadModels() {
     guard !isBusy && !isRecording else { return }
     isBusy = true
+    status = "Unloading transcription models…"
     Task {
       await transcription.unload()
       modelsReady = false
@@ -422,6 +423,7 @@ final class AppModel {
     }
     guard !isBusy && !isRecording else { return }
     isBusy = true
+    status = "Preparing transcription…"
     Task {
       defer { isBusy = false }
       do {
