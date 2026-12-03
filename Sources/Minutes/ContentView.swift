@@ -277,7 +277,7 @@ struct ContentView: View {
         ContentUnavailableView {
           Label("No Meetings Yet", systemImage: "waveform")
         } description: {
-          Text("Record from the menu bar, or with the record key above.")
+          Text("Open the recorder to start your first meeting.")
         } actions: {
           Button("New Recording…") { openRecorder() }.disabled(model.isBusy || model.isRecording)
         }
@@ -308,8 +308,8 @@ struct ContentView: View {
       }
     }
     .overlay(alignment: .bottom) {
-      if model.isBusy && !model.isRecording {
-        activityBar
+      if model.selectedMeeting == nil && model.isBusy && !model.isRecording {
+        LibraryBottomBar(model: model, meeting: nil)
       }
     }
   }
@@ -317,18 +317,6 @@ struct ContentView: View {
   private func beginRename(_ meeting: Meeting) {
     renamingMeeting = meeting
     meetingName = meeting.title
-  }
-
-  private var activityBar: some View {
-    HStack(spacing: 10) {
-      ProgressView().controlSize(.small)
-      Text(model.status).fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 0)
-    }
-    .padding(.horizontal, 20).padding(.vertical, 14)
-    .frame(maxWidth: 520)
-    .controlSurface(cornerRadius: 32)
-    .padding(.horizontal, 24).padding(.bottom, 16)
   }
 
   private var showsNameField: Bool {
@@ -702,11 +690,8 @@ private struct TranscriptView: View {
           canGoNext: canMoveSearch(by: 1), canGoPrevious: canMoveSearch(by: -1))
       )
       .overlay(alignment: .bottom) {
-        if !model.isRecording && !model.isBusy {
-          TranscriptPlaybackControls(model: model, meeting: meeting)
-            .padding(.horizontal, 20).padding(.vertical, 12)
-            .frame(maxWidth: 680).controlSurface(cornerRadius: 32)
-            .padding(.horizontal, 24).padding(.bottom, 16)
+        if !model.isRecording {
+          LibraryBottomBar(model: model, meeting: meeting)
         }
       }
       .inspector(isPresented: $showSpeakers) {
@@ -867,6 +852,32 @@ private struct ReprocessTranscriptView: View {
         quality = meeting.transcriptionOptions?.quality ?? model.defaultQuality
         speakerCount = meeting.transcriptionOptions?.expectedSystemSpeakers ?? 0
       }
+  }
+}
+
+private struct LibraryBottomBar: View {
+  let model: AppModel
+  let meeting: Meeting?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    ZStack(alignment: .leading) {
+      if model.isBusy {
+        HStack(spacing: 12) {
+          ProgressView().controlSize(.small).accessibilityHidden(true)
+          Text(model.status).fixedSize(horizontal: false, vertical: true)
+        }
+        .transition(.opacity)
+      } else if let meeting {
+        TranscriptPlaybackControls(model: model, meeting: meeting)
+          .transition(.opacity)
+      }
+    }
+    .padding(.horizontal, 20).padding(.vertical, 12)
+    .frame(maxWidth: model.isBusy ? 520 : 680, minHeight: 52, alignment: .leading)
+    .controlSurface(cornerRadius: 32)
+    .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: model.isBusy)
+    .padding(.horizontal, 24).padding(.bottom, 16)
   }
 }
 
