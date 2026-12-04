@@ -35,6 +35,13 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
   public var transcriptionOptions: TranscriptionOptions?
   public var exportFiles: [URL]?
   public var summary: MeetingSummary?
+  private var timestampedNotes: [MeetingNote]?
+  public var notes: [MeetingNote] { timestampedNotes ?? [] }
+
+  public mutating func addNote(_ note: MeetingNote) {
+    if timestampedNotes == nil { timestampedNotes = [] }
+    timestampedNotes?.append(note)
+  }
 
   public init(
     id: UUID = UUID(), title: String, date: Date = Date(), duration: Double = 0,
@@ -129,6 +136,10 @@ public enum MarkdownExporter {
   }
 
   public static func render(_ meeting: Meeting) -> String {
+    render(meeting, includingNotes: true)
+  }
+
+  static func render(_ meeting: Meeting, includingNotes: Bool) -> String {
     let date = ISO8601DateFormatter().string(from: meeting.date)
     var lines = [
       "# \(escape(meeting.title))", "", "Date: \(date)",
@@ -137,17 +148,29 @@ public enum MarkdownExporter {
     if let summary = meeting.currentSummary {
       lines += ["## Summary", "", summary.markdown, ""]
     }
-    lines.append(transcript(meeting))
+    lines.append(transcript(meeting, includingNotes: includingNotes))
     return lines.joined(separator: "\n")
   }
 
-  static func transcript(_ meeting: Meeting) -> String {
+  static func transcript(_ meeting: Meeting, includingNotes: Bool) -> String {
+    let entries = includingNotes && !meeting.notes.isEmpty
+      ? meeting.transcriptEntries
+      : meeting.utterances.sorted { $0.start < $1.start }.map(TranscriptEntry.passage)
     var lines = ["## Transcript", ""]
-    for utterance in meeting.utterances.sorted(by: { $0.start < $1.start }) {
-      lines += [
-        "**\(escape(meeting.name(for: utterance)))** · \(timestamp(utterance.start))",
-        "", escape(utterance.text), "",
-      ]
+    for entry in entries {
+      switch entry {
+      case .passage(let utterance):
+        lines += [
+          "**\(escape(meeting.name(for: utterance)))** · \(timestamp(utterance.start))",
+          "", escape(utterance.text), "",
+        ]
+      case .note(let note):
+        lines += ["> **Your note** · \(timestamp(note.time))", ">"]
+        for line in note.text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+          lines.append(line.isEmpty ? ">" : "> " + escape(String(line)))
+        }
+        lines.append("")
+      }
     }
     return lines.joined(separator: "\n")
   }
