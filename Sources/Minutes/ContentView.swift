@@ -3,12 +3,13 @@ import MinutesCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum LibraryInspector { case speakers, notes }
+
 struct ContentView: View {
   @Bindable var model: AppModel
   @Environment(\.openSettings) private var openSettings
   @Environment(\.openRecorder) private var openRecorder
-  @ViewState private var transcriptUnderToolbar = false
-  @ViewState private var showSpeakers = false
+  @ViewState private var inspector: LibraryInspector?
   @ViewState private var sidebarVisibility: NavigationSplitViewVisibility = .all
   @ViewState private var isNarrowWindow = false
   @ViewState private var search = ""
@@ -32,7 +33,7 @@ struct ContentView: View {
       columnVisibility: Binding(
         get: { sidebarVisibility },
         set: { visibility in
-          if visibility == .all && isNarrowWindow { showSpeakers = false }
+          if visibility == .all && isNarrowWindow { inspector = nil }
           sidebarVisibility = visibility
         }
       )
@@ -43,12 +44,13 @@ struct ContentView: View {
         // Keep inspector presentation from renegotiating the sidebar's width.
         .navigationSplitViewColumnWidth(min: 320, ideal: 550)
     }
-    .onPreferenceChange(TranscriptUnderToolbar.self) { transcriptUnderToolbar = $0 }
-    .toolbarBackgroundVisibility(transcriptUnderToolbar ? .visible : .hidden, for: .windowToolbar)
     // Before and during capture an editable name field stands in for the title. The
     // title stays, empty, because removing it also drops the trailing toolbar layout.
     .navigationTitle(showsNameField ? "" : model.selectedMeeting?.title ?? "")
     .toolbar { meetingToolbar }
+    .onChange(of: model.selection) {
+      if inspector == .notes && model.selectedMeeting?.notes.isEmpty != false { inspector = nil }
+    }
     .frame(minWidth: 840, minHeight: 620)
     // At compact widths, keep only one sidebar open so native split-view
     // constraints cannot oscillate while presenting the inspector or overflow.
@@ -56,7 +58,7 @@ struct ContentView: View {
       geometry.size.width < 1080
     } action: { narrow in
       isNarrowWindow = narrow
-      if narrow && showSpeakers { sidebarVisibility = .detailOnly }
+      if narrow && inspector != nil { sidebarVisibility = .detailOnly }
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
     { _ in
@@ -248,20 +250,30 @@ struct ContentView: View {
     ToolbarItem(placement: .primaryAction) {
       if model.selectedMeeting?.isTranscribed == true {
         Button("Speakers", systemImage: "sidebar.right") {
-          if !showSpeakers && isNarrowWindow { sidebarVisibility = .detailOnly }
-          showSpeakers.toggle()
+          toggleInspector(.speakers)
         }
-        .help(showSpeakers ? "Hide speakers" : "Show speakers")
+        .help(inspector == .speakers ? "Hide speakers" : "Show speakers")
+      }
+    }
+    ToolbarItem(placement: .primaryAction) {
+      if let meeting = model.selectedMeeting, meeting.isTranscribed, !meeting.notes.isEmpty {
+        Button("Notes", systemImage: "note.text") { toggleInspector(.notes) }
+          .labelStyle(.iconOnly).help(inspector == .notes ? "Hide your notes" : "Show your notes")
       }
     }
   }
 
+  private func toggleInspector(_ panel: LibraryInspector) {
+    inspector = inspector == panel ? nil : panel
+    if inspector != nil && isNarrowWindow { sidebarVisibility = .detailOnly }
+  }
+
   private var meetingDetail: some View {
     VStack(spacing: 0) {
-      if let recordingID = model.recordingMeetingID, model.selection == recordingID {
-        RecordingInProgressView(model: model) { openRecorder() }
+      if let meeting = model.selectedMeeting, meeting.id == model.recordingMeetingID {
+        RecordingNotesView(model: model, meeting: meeting)
       } else if let meeting = model.selectedMeeting, meeting.isTranscribed {
-        TranscriptView(model: model, meeting: meeting, showSpeakers: $showSpeakers)
+        TranscriptView(model: model, meeting: meeting, inspector: $inspector)
           .id(meeting.id)
       } else if let meeting = model.selectedMeeting {
         ContentUnavailableView {
@@ -300,9 +312,10 @@ struct ContentView: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if let recordingID = model.recordingMeetingID, model.selection != recordingID {
-        RecordingIndicator(startedAt: model.recordingStarted) {
-          model.selection = recordingID
+      if let id = model.recordingMeetingID, let meeting = model.meetings.first(where: { $0.id == id }) {
+        RecordingIndicator(meeting: meeting, startedAt: model.recordingStarted,
+          showingRecording: model.selection == id, stop: model.stop) {
+          model.selection = id
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
       }
@@ -398,10 +411,11 @@ private struct MeetingNameField: View {
 }
 
 private struct TranscriptView: View {
-  @State private var isScrolled = false
   @Bindable var model: AppModel
   let meeting: Meeting
-  @Binding var showSpeakers: Bool
+  @Binding var inspector: LibraryInspector?
+  @ViewState private var selectedNote: UUID?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ViewState private var speakerToRename: String?
   @ViewState private var passageToRename: UUID?
   @ViewState private var speakerName = ""
@@ -531,18 +545,8 @@ private struct TranscriptView: View {
               }.buttonStyle(.plain)
                 .help("Go to and play the first appearance of \(meeting.name(for: first.speaker))")
               if first.speaker != "Unassigned" {
-                Menu {
-                  bulkNameActions(first.speaker)
-                } label: {
-                  HStack(spacing: 4) {
-                    Text("Assign Person")
-                    Image(systemName: "chevron.down").font(.caption.weight(.semibold))
-                      .accessibilityHidden(true)
-                  }
-                  .foregroundStyle(.primary)
-                }
-                .menuStyle(.button).menuIndicator(.hidden)
-                .buttonStyle(.plain).fixedSize()
+                Menu("Assign Person") { bulkNameActions(first.speaker) }
+                  .menuStyle(.borderlessButton).fixedSize()
               }
             }.padding(.vertical, 6)
               .disabled(model.isBusy || model.isRecording)
@@ -550,10 +554,6 @@ private struct TranscriptView: View {
         }
       } header: {
         Text("Speakers")
-      } footer: {
-        Text(
-          "Click a speaker to jump to their first appearance and listen. Assign a saved person or enter a name."
-        )
       }
     }
     .listStyle(.sidebar)
@@ -589,6 +589,49 @@ private struct TranscriptView: View {
     }
   }
 
+  private func passageView(_ utterance: Utterance, selected: TranscriptSearch.Match?) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .firstTextBaseline) {
+        Menu {
+          Menu("Assign This Passage") { passageNameActions(utterance) }
+          if utterance.speaker != "Unassigned" {
+            Menu("Assign All \(utterance.speaker) Passages") {
+              bulkNameActions(utterance.speaker)
+            }
+          }
+        } label: {
+          Text(meeting.name(for: utterance)).font(.headline)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("Assign or rename speaker").disabled(model.isBusy || model.isRecording)
+        Spacer()
+        Button(MarkdownExporter.timestamp(utterance.start)) {
+          model.play(meeting, from: utterance.start)
+        }.buttonStyle(.plain).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          .help("Play from this timestamp").disabled(model.isBusy || model.isRecording)
+      }
+      Button {
+        model.play(meeting, from: utterance.start)
+      } label: {
+        highlightedText(utterance, selected: selected)
+          .textRenderer(FindHighlightRenderer())
+          .font(.system(size: 16)).lineSpacing(6)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .help("Play from the start of this passage")
+      .accessibilityHint("Play from the start of this passage")
+      .disabled(model.isBusy || model.isRecording)
+      .contextMenu {
+        Button("Copy Passage") {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(utterance.text, forType: .string)
+        }
+      }
+    }
+  }
+
   var body: some View {
     let matches = searchMatches
     let selected = matches.indices.contains(searchResultIndex) ? matches[searchResultIndex] : nil
@@ -616,61 +659,35 @@ private struct TranscriptView: View {
           if meeting.utterances.isEmpty {
             Text("No speech was detected in this recording.").foregroundStyle(.secondary)
           }
-          ForEach(meeting.utterances) { utterance in
-            VStack(alignment: .leading, spacing: 8) {
-              HStack(alignment: .firstTextBaseline) {
-                Menu {
-                  Menu("Assign This Passage") { passageNameActions(utterance) }
-                  if utterance.speaker != "Unassigned" {
-                    Menu("Assign All \(utterance.speaker) Passages") {
-                      bulkNameActions(utterance.speaker)
-                    }
-                  }
-                } label: {
-                  Text(meeting.name(for: utterance)).font(.headline)
-                }
-                .menuStyle(.borderlessButton).fixedSize()
-                .help("Assign or rename speaker").disabled(model.isBusy || model.isRecording)
-                Spacer()
-                Button(MarkdownExporter.timestamp(utterance.start)) {
-                  model.play(meeting, from: utterance.start)
-                }.buttonStyle(.plain).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                  .help("Play from this timestamp").disabled(model.isBusy || model.isRecording)
-              }
-              Button {
-                model.play(meeting, from: utterance.start)
-              } label: {
-                highlightedText(utterance, selected: selected)
-                  .textRenderer(FindHighlightRenderer())
-                  .font(.system(size: 16)).lineSpacing(6)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .help("Play from the start of this passage")
-              .accessibilityHint("Play from the start of this passage")
-              .disabled(model.isBusy || model.isRecording)
-              .contextMenu {
-                Button("Copy Passage") {
-                  NSPasteboard.general.clearContents()
-                  NSPasteboard.general.setString(utterance.text, forType: .string)
-                }
-              }
-            }.id(utterance.id)
+          ForEach(meeting.transcriptEntries) { entry in
+            switch entry {
+            case .passage(let utterance):
+              passageView(utterance, selected: selected).id(utterance.id)
+            case .note(let note):
+              TranscriptNoteRow(note: note, selected: selectedNote == note.id) {
+                model.play(meeting, from: note.time)
+              }.id(note.id)
+            }
           }
         }.padding(28).padding(.bottom, 100).frame(maxWidth: 860).frame(maxWidth: .infinity)
       }
-      .onScrollGeometryChange(for: Bool.self) { geometry in
-        geometry.contentOffset.y + geometry.contentInsets.top > 0.5
-      } action: { _, scrolled in
-        isScrolled = scrolled
-      }
-      .preference(key: TranscriptUnderToolbar.self, value: isScrolled)
       .background {
         Color(nsColor: .windowBackgroundColor)
         if !matches.isEmpty {
           // Mail's find presentation keeps matches white against a dimmed document.
           Color.black.opacity(0.22)
+        }
+      }
+      .background {
+        if selectedNote != nil {
+          TranscriptClickObserver { selectedNote = nil }
+        }
+      }
+      .onChange(of: inspector) { if inspector != .notes { selectedNote = nil } }
+      .onChange(of: selectedNote) { _, id in
+        guard let id else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+          scroll.scrollTo(id, anchor: .center)
         }
       }
       .safeAreaInset(edge: .top, spacing: 0) {
@@ -694,9 +711,14 @@ private struct TranscriptView: View {
           LibraryBottomBar(model: model, meeting: meeting)
         }
       }
-      .inspector(isPresented: $showSpeakers) {
-        speakerSidebar(scroll: scroll)
-          .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
+      .inspector(isPresented: Binding(get: { inspector != nil }, set: { if !$0 { inspector = nil } })) {
+        Group {
+          if inspector == .notes {
+            TranscriptNoteIndex(notes: meeting.notes, selected: $selectedNote)
+          } else {
+            speakerSidebar(scroll: scroll)
+          }
+        }.inspectorColumnWidth(min: 240, ideal: 280, max: 360)
       }
     }
     .alert(
@@ -725,13 +747,6 @@ private struct TranscriptView: View {
         passageToRename = nil
       }
     }
-  }
-}
-
-private struct TranscriptUnderToolbar: PreferenceKey {
-  static let defaultValue = false
-  static func reduce(value: inout Bool, nextValue: () -> Bool) {
-    value = value || nextValue()
   }
 }
 
@@ -934,34 +949,6 @@ private struct TranscriptShare: Transferable {
         "MinutesShare/\(UUID().uuidString)", isDirectory: true)
       let url = try MarkdownExporter.write(item.meeting, to: directory)
       return SentTransferredFile(url)
-    }
-  }
-}
-
-/// While recording, the meeting's page points to the recorder instead of
-/// holding a second copy of it.
-private struct RecordingInProgressView: View {
-  let model: AppModel
-  let showRecorder: () -> Void
-
-  var body: some View {
-    ContentUnavailableView {
-      Label {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-          Text(
-            MarkdownExporter.timestamp(
-              context.date.timeIntervalSince(model.recordingStarted ?? context.date))
-          )
-          .monospacedDigit()
-        }
-      } icon: {
-        Image(systemName: "record.circle").foregroundStyle(RecorderFinish.orange)
-      }
-    } description: {
-      Text("Recording. The transcript appears here when you stop.")
-    } actions: {
-      Button("Show Recorder", action: showRecorder)
-      Button("Stop & Transcribe") { model.stop() }.disabled(model.isBusy)
     }
   }
 }

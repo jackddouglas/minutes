@@ -69,6 +69,15 @@ final class AppModel {
   var summaryError: String?
   private(set) var summarizingMeetingID: UUID?
   private var summaryTask: Task<Void, Never>?
+  var noteDraft = "" {
+    didSet {
+      if noteDraft.isEmpty { noteDraftTime = nil }
+      else if noteDraftTime == nil, let started = recordingStarted {
+        noteDraftTime = max(0, Date().timeIntervalSince(started))
+      }
+    }
+  }
+  private(set) var noteDraftTime: TimeInterval?
   var recordingStarted: Date?
   private(set) var recordingLevels = RecordingLevels()
   /// Remembered so a deliberate opt-in carries over to the next new meeting.
@@ -289,6 +298,7 @@ final class AppModel {
     } else {
       meetings.insert(meeting, at: 0)
     }
+    if activeMeeting?.id == meeting.id { activeMeeting = meeting }
     if select { selection = meeting.id }
   }
 
@@ -316,19 +326,39 @@ final class AppModel {
           try await recordingSounds.beforeCapture()
         }
         try await capture.start(applicationID: sourceID, directory: directory)
-        activeMeeting = meeting
-        recordingStarted = Date()
-        recordingLevels = RecordingLevels()
-        isRecording = true
-        // The speakers menu keeps showing the chosen count, disabled, until the recording ends.
-        consumeRecordingDraft()
-        watchMeetEnd(for: meeting.id)
-        status = "Recording app audio and your microphone"
+        recordingDidStart(meeting)
       } catch {
         self.error = error.localizedDescription
         status = "Recording could not start"
       }
     }
+  }
+
+  func recordingDidStart(_ meeting: Meeting) {
+    noteDraft = ""
+    activeMeeting = meeting
+    recordingStarted = Date()
+    recordingLevels = RecordingLevels()
+    isRecording = true
+    // The speakers menu keeps showing the chosen count, disabled, until the recording ends.
+    consumeRecordingDraft()
+    watchMeetEnd(for: meeting.id)
+    status = "Recording app audio and your microphone"
+  }
+
+  private var pendingNote: MeetingNote? {
+    let text = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, let time = noteDraftTime else { return nil }
+    return MeetingNote(time: time, text: text)
+  }
+
+  func saveRecordingNote() {
+    guard isRecording, !isBusy, var meeting = activeMeeting, let pendingNote else { return }
+    meeting.addNote(pendingNote)
+    do {
+      try retain(meeting, select: false)
+      noteDraft = ""
+    } catch { self.error = error.localizedDescription }
   }
 
   func consumeRecordingDraft() {
@@ -382,7 +412,8 @@ final class AppModel {
   }
 
   func stop() {
-    guard isRecording, let meeting = activeMeeting, !isBusy else { return }
+    guard isRecording, var meeting = activeMeeting, !isBusy else { return }
+    if let pendingNote { meeting.addNote(pendingNote) }
     meetEndTask?.cancel()
     meetEndTask = nil
     clearMeetEndNotice()
@@ -403,6 +434,7 @@ final class AppModel {
         var updated = meeting
         updated.duration = Date().timeIntervalSince(recordingStarted ?? meeting.date)
         try retain(updated)
+        noteDraft = ""
         let tracks = try await capture.stop()
         playRecordingSound(.stop)
         try await process(updated, tracks: tracks)
@@ -607,7 +639,6 @@ final class AppModel {
     updated.title = trimmed
     do {
       try retain(updated)
-      if activeMeeting?.id == updated.id { activeMeeting?.title = trimmed }
       if updated.isTranscribed { try writeExport(updated) }
     } catch { self.error = error.localizedDescription }
   }

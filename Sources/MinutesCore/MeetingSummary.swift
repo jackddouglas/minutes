@@ -17,7 +17,7 @@ public struct MeetingSummary: Codable, Equatable, Sendable {
 
 extension Meeting {
   public var summaryInput: String {
-    MarkdownExporter.transcript(self)
+    MarkdownExporter.transcript(self, includingNotes: false)
   }
 
   public var summaryInputDigest: String {
@@ -29,7 +29,7 @@ extension Meeting {
     var original = self
     original.summary = nil
     // Older releases hashed the entire Markdown export, including the title.
-    if saved.inputDigest == Self.digest(MarkdownExporter.render(original)) {
+    if saved.inputDigest == Self.digest(MarkdownExporter.render(original, includingNotes: false)) {
       let digest = summaryInputDigest
       summary?.inputDigest = digest
     }
