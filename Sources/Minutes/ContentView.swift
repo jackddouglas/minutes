@@ -630,7 +630,8 @@ private struct TranscriptView: View {
     let selected = matches.indices.contains(searchResultIndex) ? matches[searchResultIndex] : nil
     ScrollViewReader { scroll in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 24) {
+        // Measure wrapped passages before scrolling so the rubber-band boundary stays fixed.
+        VStack(alignment: .leading, spacing: 24) {
           Text(meeting.title).font(.largeTitle.bold()).textSelection(.enabled)
           HStack {
             Text(
