@@ -77,6 +77,8 @@ final class AppModel {
       }
     }
   }
+  private(set) var editingNoteID: UUID?
+  var editedNoteText = ""
   private(set) var noteDraftTime: TimeInterval?
   var recordingStarted: Date?
   private(set) var recordingLevels = RecordingLevels()
@@ -361,6 +363,34 @@ final class AppModel {
     } catch { self.error = error.localizedDescription }
   }
 
+  func editRecordingNote(_ note: MeetingNote) {
+    guard finishNoteEdit(), isRecording, activeMeeting?.notes.contains(note) == true else { return }
+    editedNoteText = note.text
+    editingNoteID = note.id
+  }
+
+  func cancelNoteEdit() {
+    editingNoteID = nil
+    editedNoteText = ""
+  }
+
+  @discardableResult
+  func finishNoteEdit() -> Bool {
+    guard let id = editingNoteID, var meeting = activeMeeting else { return true }
+    let text = editedNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !text.isEmpty, meeting.notes.first(where: { $0.id == id })?.text != text {
+      meeting.updateNote(id, text: text)
+      do {
+        try retain(meeting, select: false)
+      } catch {
+        self.error = error.localizedDescription
+        return false
+      }
+    }
+    cancelNoteEdit()
+    return true
+  }
+
   func consumeRecordingDraft() {
     calendarMonitor.recordingMeetingID = preparedCalendarMeeting?.id
     preparedCalendarMeeting = nil
@@ -412,7 +442,7 @@ final class AppModel {
   }
 
   func stop() {
-    guard isRecording, var meeting = activeMeeting, !isBusy else { return }
+    guard isRecording, !isBusy, finishNoteEdit(), var meeting = activeMeeting else { return }
     if let pendingNote { meeting.addNote(pendingNote) }
     meetEndTask?.cancel()
     meetEndTask = nil

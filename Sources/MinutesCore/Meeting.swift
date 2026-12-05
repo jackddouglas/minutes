@@ -38,6 +38,11 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
   private var timestampedNotes: [MeetingNote]?
   public var notes: [MeetingNote] { timestampedNotes ?? [] }
 
+  public mutating func updateNote(_ id: UUID, text: String) {
+    guard let index = timestampedNotes?.firstIndex(where: { $0.id == id }) else { return }
+    timestampedNotes?[index].text = text
+  }
+
   public mutating func addNote(_ note: MeetingNote) {
     if timestampedNotes == nil { timestampedNotes = [] }
     timestampedNotes?.append(note)

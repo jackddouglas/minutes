@@ -311,17 +311,14 @@ struct ContentView: View {
         calendarBanner(invitation)
       }
     }
-    .safeAreaInset(edge: .bottom, spacing: 0) {
+    .overlay(alignment: .bottom) {
       if let id = model.recordingMeetingID, let meeting = model.meetings.first(where: { $0.id == id }) {
         RecordingIndicator(meeting: meeting, startedAt: model.recordingStarted,
           showingRecording: model.selection == id, stop: model.stop) {
           model.selection = id
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-      }
-    }
-    .overlay(alignment: .bottom) {
-      if model.selectedMeeting == nil && model.isBusy && !model.isRecording {
+      } else if model.selectedMeeting == nil && model.isBusy && !model.isRecording {
         LibraryBottomBar(model: model, meeting: nil)
       }
     }
@@ -545,8 +542,7 @@ private struct TranscriptView: View {
               }.buttonStyle(.plain)
                 .help("Go to and play the first appearance of \(meeting.name(for: first.speaker))")
               if first.speaker != "Unassigned" {
-                Menu("Assign Person") { bulkNameActions(first.speaker) }
-                  .menuStyle(.borderlessButton).fixedSize()
+                SpeakerMenu(title: "Assign Person") { bulkNameActions(first.speaker) }
               }
             }.padding(.vertical, 6)
               .disabled(model.isBusy || model.isRecording)
@@ -592,17 +588,14 @@ private struct TranscriptView: View {
   private func passageView(_ utterance: Utterance, selected: TranscriptSearch.Match?) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .firstTextBaseline) {
-        Menu {
+        SpeakerMenu(title: meeting.name(for: utterance), font: .headline) {
           Menu("Assign This Passage") { passageNameActions(utterance) }
           if utterance.speaker != "Unassigned" {
             Menu("Assign All \(utterance.speaker) Passages") {
               bulkNameActions(utterance.speaker)
             }
           }
-        } label: {
-          Text(meeting.name(for: utterance)).font(.headline)
         }
-        .menuStyle(.borderlessButton).fixedSize()
         .help("Assign or rename speaker").disabled(model.isBusy || model.isRecording)
         Spacer()
         Button(MarkdownExporter.timestamp(utterance.start)) {
@@ -747,6 +740,23 @@ private struct TranscriptView: View {
         passageToRename = nil
       }
     }
+  }
+}
+
+private struct SpeakerMenu<Actions: View>: View {
+  let title: String
+  var font: Font = .body
+  @ViewBuilder let actions: () -> Actions
+
+  var body: some View {
+    Menu(content: actions) {
+      HStack(spacing: 4) {
+        Text(title).font(font)
+        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+          .accessibilityHidden(true)
+      }.foregroundStyle(.primary)
+    }
+    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
   }
 }
 

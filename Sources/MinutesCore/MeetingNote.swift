@@ -3,7 +3,7 @@ import Foundation
 public struct MeetingNote: Codable, Equatable, Identifiable, Sendable {
   public let id: UUID
   public let time: TimeInterval
-  public let text: String
+  public internal(set) var text: String
 
   public init(time: TimeInterval, text: String) {
     self.id = UUID()

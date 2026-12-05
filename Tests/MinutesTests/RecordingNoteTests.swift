@@ -35,11 +35,16 @@ import Testing
   #expect(model.selection == older.id)
   model.renameMeeting(meeting, to: "Renamed")
   model.noteDraft = "Last note"
+  let note = try #require(saved.notes.first)
+  model.editRecordingNote(note)
+  model.editedNoteText = "Revised first note"
   model.stop()
   // With no audio hardware in this test, stop takes the retained-recording recovery path.
   while model.isBusy { await Task.yield() }
   let finished = try #require(store.load().first)
   #expect(finished.title == "Renamed")
-  #expect(finished.notes.map(\.text) == ["First note", "Last note"])
+  #expect(finished.notes.map(\.text) == ["Revised first note", "Last note"])
+  #expect(finished.notes.first?.id == note.id)
+  #expect(finished.notes.first?.time == time)
   #expect(model.noteDraft.isEmpty)
 }
