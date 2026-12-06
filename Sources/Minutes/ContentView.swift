@@ -412,6 +412,7 @@ private struct TranscriptView: View {
   let meeting: Meeting
   @Binding var inspector: LibraryInspector?
   @ViewState private var selectedNote: UUID?
+  @State private var openingRowCount = 8
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ViewState private var speakerToRename: String?
   @ViewState private var passageToRename: UUID?
@@ -434,7 +435,8 @@ private struct TranscriptView: View {
   }
 
   private var searchMatches: [TranscriptSearch.Match] {
-    TranscriptSearch.matches(in: meeting.utterances, query: transcriptQuery, options: searchOptions)
+    guard !transcriptQuery.isEmpty else { return [] }
+    return TranscriptSearch.matches(in: meeting.utterances, query: transcriptQuery, options: searchOptions)
   }
 
   private func highlightedText(
@@ -606,8 +608,13 @@ private struct TranscriptView: View {
       Button {
         model.play(meeting, from: utterance.start)
       } label: {
-        highlightedText(utterance, selected: selected)
-          .textRenderer(FindHighlightRenderer())
+        Group {
+          if transcriptQuery.isEmpty {
+            Text(utterance.text)
+          } else {
+            highlightedText(utterance, selected: selected).textRenderer(FindHighlightRenderer())
+          }
+        }
           .font(.system(size: 16)).lineSpacing(6)
           .frame(maxWidth: .infinity, alignment: .leading)
           .contentShape(Rectangle())
@@ -625,42 +632,66 @@ private struct TranscriptView: View {
     }
   }
 
+  private func transcriptRows(
+    _ entries: ArraySlice<TranscriptEntry>, selected: TranscriptSearch.Match?
+  ) -> some View {
+    ForEach(entries) { entry in
+      switch entry {
+      case .passage(let utterance):
+        passageView(utterance, selected: selected).id(utterance.id)
+      case .note(let note):
+        TranscriptNoteRow(note: note, selected: selectedNote == note.id) {
+          model.play(meeting, from: note.time)
+        }.id(note.id)
+      }
+    }
+  }
+
   var body: some View {
     let matches = searchMatches
     let selected = matches.indices.contains(searchResultIndex) ? matches[searchResultIndex] : nil
     ScrollViewReader { scroll in
       ScrollView {
-        // Measure wrapped passages before scrolling so the rubber-band boundary stays fixed.
+        let entries = meeting.transcriptEntries
         VStack(alignment: .leading, spacing: 24) {
-          Text(meeting.title).font(.largeTitle.bold()).textSelection(.enabled)
-          HStack {
-            Text(
-              meeting.date, format: .dateTime.weekday(.wide).month(.wide).day().hour().minute())
-            Spacer()
-            Text(
-              "\(MeetingLength.text(meeting.duration)) · \(Set(meeting.utterances.map(\.speaker).filter { $0 != "Unassigned" }).count) speakers"
-            )
-            .monospacedDigit()
-          }.font(.subheadline).foregroundStyle(.secondary)
-          Divider()
-          MeetingSummaryView(
-            summary: meeting.currentSummary,
-            isGenerating: model.summarizingMeetingID == meeting.id,
-            canGenerate: !meeting.utterances.isEmpty && !model.isBusy && !model.isRecording
-              && !model.chatGPT.busy && model.summarizingMeetingID == nil,
-            generate: { model.generateSummary(meeting) }
-          ).id(meeting.id)
-          if meeting.utterances.isEmpty {
-            Text("No speech was detected in this recording.").foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 24) {
+            Text(meeting.title).font(.largeTitle.bold()).textSelection(.enabled)
+            HStack {
+              Text(
+                meeting.date, format: .dateTime.weekday(.wide).month(.wide).day().hour().minute())
+              Spacer()
+              Text(
+                "\(MeetingLength.text(meeting.duration)) · \(Set(meeting.utterances.map(\.speaker).filter { $0 != "Unassigned" }).count) speakers"
+              )
+              .monospacedDigit()
+            }.font(.subheadline).foregroundStyle(.secondary)
+            Divider()
+            MeetingSummaryView(
+              summary: meeting.currentSummary,
+              isGenerating: model.summarizingMeetingID == meeting.id,
+              canGenerate: !meeting.utterances.isEmpty && !model.isBusy && !model.isRecording
+                && !model.chatGPT.busy && model.summarizingMeetingID == nil,
+              generate: { model.generateSummary(meeting) }
+            ).id(meeting.id)
+            if meeting.utterances.isEmpty {
+              Text("No speech was detected in this recording.").foregroundStyle(.secondary)
+            }
+            transcriptRows(entries.prefix(openingRowCount), selected: selected)
           }
-          ForEach(meeting.transcriptEntries) { entry in
-            switch entry {
-            case .passage(let utterance):
-              passageView(utterance, selected: selected).id(utterance.id)
-            case .note(let note):
-              TranscriptNoteRow(note: note, selected: selectedNote == note.id) {
-                model.play(meeting, from: note.time)
-              }.id(note.id)
+          // Keep a measured screenful above the lazy rows. Their height estimates can
+          // change farther down without moving the content under the top-edge bounce.
+          .onGeometryChange(for: Int.self) { geometry in
+            guard let viewport = geometry.bounds(of: .scrollView) else { return 0 }
+            let remaining = viewport.height + 96 - geometry.size.height
+            return max(0, Int(ceil(remaining / 48)))
+          } action: { additionalRows in
+            if additionalRows > 0, openingRowCount < entries.count {
+              openingRowCount = min(entries.count, openingRowCount + additionalRows)
+            }
+          }
+          if entries.count > openingRowCount {
+            LazyVStack(alignment: .leading, spacing: 24) {
+              transcriptRows(entries.dropFirst(openingRowCount), selected: selected)
             }
           }
         }.padding(28).padding(.bottom, 100).frame(maxWidth: 860).frame(maxWidth: .infinity)
