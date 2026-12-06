@@ -1,3 +1,4 @@
+import AppKit
 import MinutesCore
 import SwiftUI
 
@@ -42,6 +43,9 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
   }
 
   @Environment(\.recorderCompact) private var compactLayout
+  /// While the next recording's name is typed, Return confirms the name
+  /// rather than starting to record.
+  @ViewState private var namingRecording = false
 
   var body: some View {
     if fitsContent && compactLayout {
@@ -120,17 +124,17 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
             Text(working.duration)
               .font(.system(size: compact ? 27 : 34, weight: .light, design: .monospaced))
               .tracking(-1.5)
+              .padding(.leading, -RecorderClockOptics.inset(size: compact ? 27 : 34))
               .opacity(working.label == "STARTING" ? 0.35 : 1)
               .accessibilityLabel("\(working.label.capitalized), \(working.duration) recorded")
           } else {
-            // The clock sits centred beside the key; a chosen meeting's title
-            // rises in above it and the clock slides down to make room.
-            if let prepared = faceplate.preparedTitle, !isRecording {
-              RecorderPreparedTitle(title: prepared) { faceplate.onTape(.unprepare) }
-                .transition(
-                  .asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: 10)),
-                    removal: .opacity.combined(with: .offset(y: 6))))
+            // The next recording's name sits above the clock: typed here, or
+            // filled in from a chosen calendar meeting.
+            if let title = faceplate.nextTitle, !isRecording {
+              RecorderTitleField(
+                title: title, fromCalendar: faceplate.nextTitleFromCalendar,
+                editing: $namingRecording
+              ) { faceplate.onTape(.unprepare) }
             }
             TimelineView(.periodic(from: .now, by: 1)) { context in
               Text(
@@ -142,11 +146,11 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
               .contentTransition(.identity)
               .opacity(isRecording ? 1 : 0.35)
             }
+            .padding(.leading, -RecorderClockOptics.inset(size: compact ? 27 : 34))
             .accessibilityLabel("Recording duration")
             .accessibilityHidden(!isRecording)
           }
         }
-        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: faceplate.preparedTitle)
         Spacer(minLength: 0)
         VStack(spacing: 10) {
           Button(action: onTransport) {
@@ -155,7 +159,7 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
           }
           .buttonStyle(TransportButtonStyle(compact: compact, recording: isRecording))
           .disabled(!canOperate)
-          .keyboardShortcut(isRecording ? nil : .defaultAction)
+          .keyboardShortcut(isRecording || namingRecording ? nil : .defaultAction)
           .accessibilityLabel(isRecording ? "Stop & Transcribe" : "Start Recording")
           .help(
             isRecording
@@ -629,5 +633,23 @@ private struct TransportButtonBody: View {
     .contentShape(Circle())
     .opacity(isEnabled ? 1 : 0.5)
     .onHover { hovering = $0 }
+  }
+}
+
+/// The clock's digits carry more space before their ink than the 12-point
+/// labels above them, so the clock reads as indented. Pull it left by the
+/// difference so both edges of ink line up.
+enum RecorderClockOptics {
+  static func inset(size: CGFloat) -> CGFloat {
+    let clock = NSFont.monospacedSystemFont(ofSize: size, weight: .light)
+    let label = NSFont.systemFont(ofSize: 12, weight: .medium)
+    return max(0, leadingInk(of: "0", in: clock) - leadingInk(of: "N", in: label))
+  }
+
+  private static func leadingInk(of character: Character, in font: NSFont) -> CGFloat {
+    var units = Array(String(character).utf16)
+    var glyph = CGGlyph(0)
+    guard CTFontGetGlyphsForCharacters(font, &units, &glyph, 1) else { return 0 }
+    return CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyph, nil, 1).minX
   }
 }

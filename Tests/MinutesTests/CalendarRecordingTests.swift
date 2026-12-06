@@ -198,3 +198,36 @@ import Testing
 
   #expect(model.calendarMonitor.invitations == [standup])
 }
+
+@Test @MainActor func recorderNameCanBeTypedAndClearedWithoutACalendarMeeting() throws {
+  let suite = "MinutesTests.\(UUID().uuidString)"
+  let preferences = try #require(UserDefaults(suiteName: suite))
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+  defer {
+    preferences.removePersistentDomain(forName: suite)
+    try? FileManager.default.removeItem(at: directory)
+  }
+  let model = AppModel(supportDirectory: directory, preferences: preferences)
+  model.title = "Interview with Sam"
+  model.recordingSystemSpeakers = 2
+
+  // A typed name clears on its own; the chosen speakers stay.
+  model.clearRecordingName()
+  #expect(model.title.isEmpty)
+  #expect(model.recordingSystemSpeakers == 2)
+
+  // A typed name replaces a calendar meeting's name but keeps the meeting.
+  let event = CalendarMeeting(
+    eventID: "debrief", title: "Debrief", start: .now, end: .now.addingTimeInterval(1800),
+    url: try #require(URL(string: "https://meet.google.com/abc-defg-hij")),
+    acceptedOtherParticipantCount: 3)
+  model.prepareRecording(for: event)
+  model.title = "Debrief with design"
+  #expect(model.preparedCalendarMeeting == event)
+
+  // Clearing a calendar meeting's name clears what the meeting filled in.
+  model.clearRecordingName()
+  #expect(model.title.isEmpty)
+  #expect(model.preparedCalendarMeeting == nil)
+  #expect(model.recordingSystemSpeakers == 0)
+}

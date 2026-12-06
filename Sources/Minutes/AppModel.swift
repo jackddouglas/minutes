@@ -245,6 +245,17 @@ final class AppModel {
     refreshSources()
   }
 
+  /// Clears the next recording's name, and with a calendar meeting's name
+  /// everything else that meeting filled in.
+  func clearRecordingName() {
+    guard !isBusy, !isRecording else { return }
+    if preparedCalendarMeeting != nil {
+      clearPreparedRecording()
+    } else {
+      title = ""
+    }
+  }
+
   func joinPreparedMeeting() {
     guard let meeting = preparedCalendarMeeting else { return }
     if let bundleID = meetingBrowserBundleID,

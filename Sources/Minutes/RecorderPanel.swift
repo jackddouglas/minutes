@@ -591,7 +591,7 @@ struct RecorderPanelContent: View {
       onTape: { action in
         switch action {
         case .prepare(let meeting): model.prepareRecording(for: meeting)
-        case .unprepare: model.clearPreparedRecording()
+        case .unprepare: model.clearRecordingName()
         case .join(let meeting): model.joinMeeting(meeting)
         case .open(let id): drag.openMeeting(id)
         }
@@ -601,7 +601,8 @@ struct RecorderPanelContent: View {
           RecorderWorkingLabel.label(for: model.status),
           RecorderWorkingLabel.clock(for: model.status, latestDuration: latest?.duration ?? 0)
         ) : nil,
-      preparedTitle: model.isRecording ? nil : model.preparedCalendarMeeting?.title,
+      nextTitle: model.isRecording || model.isBusy ? nil : $model.title,
+      nextTitleFromCalendar: model.preparedCalendarMeeting != nil,
       openLibrary: { drag.openLibrary() })
   }
 

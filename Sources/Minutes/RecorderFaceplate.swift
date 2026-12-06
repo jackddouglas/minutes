@@ -1,3 +1,4 @@
+import AppKit
 import MinutesCore
 import SwiftUI
 
@@ -11,8 +12,12 @@ struct RecorderFaceplate {
   var onTape: (RecorderTape.Action) -> Void = { _ in }
   /// Shown in the timer window while the last recording is processed.
   var working: (label: String, duration: String)?
-  /// The name the next recording will take, from a chosen calendar meeting.
-  var preparedTitle: String?
+  /// The name the next recording will take: typed, or from a chosen calendar
+  /// meeting. Nil while recording or when the recorder cannot be named.
+  var nextTitle: Binding<String>?
+  /// Whether the name came with a calendar meeting, so clearing it also
+  /// clears that meeting's speakers.
+  var nextTitleFromCalendar = false
   var openLibrary: (() -> Void)?
 }
 
@@ -316,31 +321,105 @@ private struct BandKeyStyle: ButtonStyle {
   }
 }
 
-/// The chosen meeting's title, set above the recorder's clock as the name of
-/// the next recording. It rises into place; pointing at it offers to clear it.
-struct RecorderPreparedTitle: View {
-  let title: String
+/// The name of the next recording, set above the recorder's clock. It reads
+/// as a quiet label; clicking it types a name of your own, and a chosen
+/// calendar meeting fills it in. Pointing at a name offers to clear it.
+struct RecorderTitleField: View {
+  @Binding var title: String
+  var fromCalendar: Bool
+  /// True while typing, so the record key can give up Return meanwhile.
+  @Binding var editing: Bool
   var clear: () -> Void
   @ViewState private var hovering = false
+  @ViewState private var clickMonitor: Any?
+  @FocusState private var focused: Bool
+
+  private var isEmpty: Bool { title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
   var body: some View {
     HStack(spacing: 5) {
-      Text(title)
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(.secondary)
-        .lineLimit(1).truncationMode(.tail)
-      Button(action: clear) {
-        Image(systemName: "xmark.circle.fill").font(.system(size: 11))
-          .foregroundStyle(.tertiary)
+      // At rest a printed label, so an unnamed recording reads as a prompt;
+      // a text field only while typing.
+      if editing {
+        TextField("Recording name", text: $title, prompt: Text("Name this recording"))
+          .textFieldStyle(.plain)
+          .font(.system(size: 12, weight: .medium))
+          .lineLimit(1)
+          .focused($focused)
+          .onSubmit { focused = false }
+          .onExitCommand { focused = false }
+          .frame(maxWidth: 260, alignment: .leading)
+          .onChange(of: focused) {
+            if focused {
+              watchClicksOutside()
+            } else {
+              stopWatchingClicks()
+              editing = false
+            }
+          }
+          .onDisappear { stopWatchingClicks() }
+      } else {
+        Button {
+          editing = true
+          // Focus once the field is in the window: a request from the
+          // field's own onAppear or task is dropped in the recorder panel.
+          DispatchQueue.main.async { focused = true }
+        } label: {
+          Text(isEmpty ? "Name this recording" : title)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(isEmpty ? .tertiary : .secondary)
+            .lineLimit(1).truncationMode(.tail)
+        }
+        .buttonStyle(.plain)
+        .help(isEmpty ? "Name the next recording" : "Rename the next recording")
+        .accessibilityLabel(isEmpty ? "Name this recording" : "Next recording, \(title)")
       }
-      .buttonStyle(.plain)
-      .opacity(hovering ? 1 : 0)
-      .help("Clear the recording’s name and speakers")
-      .accessibilityLabel("Clear \(title)")
+      if !isEmpty {
+        Button(action: clear) {
+          Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+            .foregroundStyle(.tertiary)
+        }
+        .buttonStyle(.plain)
+        .opacity(hovering || focused ? 1 : 0)
+        .help(
+          fromCalendar
+            ? "Clear the recording’s name and speakers" : "Clear the recording’s name"
+        )
+        .accessibilityLabel("Clear \(title)")
+      }
     }
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("Next recording, \(title)")
+  }
+
+  /// A click anywhere but the field finishes the name, as Return does. The
+  /// click itself still goes through, so a click on the record key records.
+  private func watchClicksOutside() {
+    stopWatchingClicks()
+    let window = NSApp.keyWindow
+    clickMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    ) { event in
+      if event.window !== window || !Self.hitsTextField(event) { focused = false }
+      return event
+    }
+  }
+
+  private func stopWatchingClicks() {
+    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+    clickMonitor = nil
+  }
+
+  private static func hitsTextField(_ event: NSEvent) -> Bool {
+    guard let content = event.window?.contentView else { return false }
+    let point =
+      content.superview?.convert(event.locationInWindow, from: nil)
+      ?? event.locationInWindow
+    var view = content.hitTest(point)
+    while let current = view {
+      if current is NSText || current is NSTextField { return true }
+      view = current.superview
+    }
+    return false
   }
 }
