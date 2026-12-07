@@ -10,14 +10,18 @@ struct RecordingIndicator: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    HStack(spacing: 9) {
+    HStack(spacing: 0) {
       if showingRecording {
         status
-        Divider().frame(height: 17)
+        // A round key set into the pill's end, concentric with it: 4 pt all round,
+        // 12 pt after the time with the status's 8 pt.
         Button(action: stop) {
-          Label("Stop & Transcribe", systemImage: "stop.fill")
-            .padding(.trailing, 15).frame(height: 38)
-        }.buttonStyle(.plain)
+          Image(systemName: "stop.fill").font(.system(size: 11))
+        }
+        .buttonStyle(StopKeyStyle())
+        .padding(4)
+        .help("Stop & Transcribe")
+        .accessibilityLabel("Stop & Transcribe")
       } else {
         Button(action: showRecording) { status }.buttonStyle(.plain)
           .help("Return to the current recording")
@@ -38,7 +42,31 @@ struct RecordingIndicator: View {
           .monospacedDigit().foregroundStyle(.secondary)
       }
       if !showingRecording { Image(systemName: "chevron.right").font(.caption2) }
-    }.padding(.horizontal, 14).frame(height: 38).contentShape(Capsule())
+    }
+    .padding(.leading, 14).padding(.trailing, showingRecording ? 8 : 14)
+    .frame(height: 38).contentShape(Capsule())
+  }
+}
+
+/// The stop key: a faint round ground that deepens on hover and press.
+private struct StopKeyStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    StopKey(configuration: configuration)
+  }
+
+  private struct StopKey: View {
+    let configuration: ButtonStyleConfiguration
+    @ViewState private var hovering = false
+
+    var body: some View {
+      let ground = configuration.isPressed ? 0.22 : hovering ? 0.16 : 0.1
+      configuration.label
+        .foregroundStyle(.primary)
+        .frame(width: 30, height: 30)
+        .background(.primary.opacity(ground), in: Circle())
+        .contentShape(Circle())
+        .onHover { hovering = $0 }
+    }
   }
 }
 
