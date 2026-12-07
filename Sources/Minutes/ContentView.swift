@@ -48,8 +48,8 @@ struct ContentView: View {
     // title stays, empty, because removing it also drops the trailing toolbar layout.
     .navigationTitle(showsNameField ? "" : model.selectedMeeting?.title ?? "")
     .toolbar { meetingToolbar }
-    .onChange(of: model.selection) {
-      if inspector == .notes && model.selectedMeeting?.notes.isEmpty != false { inspector = nil }
+    .onChange(of: model.selectedMeeting?.notes.isEmpty) { _, empty in
+      if inspector == .notes && empty != false { inspector = nil }
     }
     .frame(minWidth: 840, minHeight: 620)
     // At compact widths, keep only one sidebar open so native split-view
@@ -642,7 +642,12 @@ private struct TranscriptView: View {
       case .note(let note):
         TranscriptNoteRow(note: note, selected: selectedNote == note.id) {
           model.play(meeting, from: note.time)
-        }.id(note.id)
+        }
+        .contextMenu {
+          Button("Delete Note", role: .destructive) { model.deleteNote(note.id, from: meeting.id) }
+            .disabled(model.isBusy || model.isRecording)
+        }
+        .id(note.id)
       }
     }
   }
@@ -739,7 +744,9 @@ private struct TranscriptView: View {
       .inspector(isPresented: Binding(get: { inspector != nil }, set: { if !$0 { inspector = nil } })) {
         Group {
           if inspector == .notes {
-            TranscriptNoteIndex(notes: meeting.notes, selected: $selectedNote)
+            TranscriptNoteIndex(notes: meeting.notes, selected: $selectedNote,
+              canDelete: !model.isBusy && !model.isRecording
+            ) { model.deleteNote($0, from: meeting.id) }
           } else {
             speakerSidebar(scroll: scroll)
           }

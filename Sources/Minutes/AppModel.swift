@@ -374,6 +374,19 @@ final class AppModel {
     } catch { self.error = error.localizedDescription }
   }
 
+  func deleteNote(_ id: UUID, from meetingID: UUID) {
+    guard !isBusy, !isRecording || activeMeeting?.id == meetingID,
+      var meeting = meetings.first(where: { $0.id == meetingID }),
+      meeting.notes.contains(where: { $0.id == id })
+    else { return }
+    meeting.deleteNote(id)
+    do {
+      try retain(meeting, select: false)
+      if editingNoteID == id { cancelNoteEdit() }
+      if meeting.isTranscribed { try writeExport(meeting) }
+    } catch { self.error = error.localizedDescription }
+  }
+
   func editRecordingNote(_ note: MeetingNote) {
     guard finishNoteEdit(), isRecording, activeMeeting?.notes.contains(note) == true else { return }
     editedNoteText = note.text
@@ -389,8 +402,9 @@ final class AppModel {
   func finishNoteEdit() -> Bool {
     guard let id = editingNoteID, var meeting = activeMeeting else { return true }
     let text = editedNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !text.isEmpty, meeting.notes.first(where: { $0.id == id })?.text != text {
-      meeting.updateNote(id, text: text)
+    // An emptied note is a deleted one; Escape is the way back to its old text.
+    if text.isEmpty || meeting.notes.first(where: { $0.id == id })?.text != text {
+      if text.isEmpty { meeting.deleteNote(id) } else { meeting.updateNote(id, text: text) }
       do {
         try retain(meeting, select: false)
       } catch {

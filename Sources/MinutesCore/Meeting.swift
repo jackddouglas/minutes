@@ -43,6 +43,10 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
     timestampedNotes?[index].text = text
   }
 
+  public mutating func deleteNote(_ id: UUID) {
+    timestampedNotes?.removeAll { $0.id == id }
+  }
+
   public mutating func addNote(_ note: MeetingNote) {
     if timestampedNotes == nil { timestampedNotes = [] }
     timestampedNotes?.append(note)

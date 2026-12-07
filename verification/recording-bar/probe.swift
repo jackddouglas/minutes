@@ -114,6 +114,8 @@ private struct FixedIndicator: View {
     let sheet = VStack(alignment: .leading, spacing: 26) {
       Row(label: "Shipped: on the recording") { FixedIndicator(time: $0) }
       Row(label: "Shipped: another meeting selected") { FixedIndicator(time: $0, showing: false) }
+      Row(label: "Shipped: light appearance") { FixedIndicator(time: $0) }
+        .padding(12).background(Color(white: 0.93)).environment(\.colorScheme, .light)
       Row(label: "B  Rule centred between time and key, 12 pt each side") { Balanced(time: $0) }
       Row(label: "C  B without the word Recording") { Balanced(time: $0, word: false) }
       Row(label: "D  No rule: stop is a key set into the pill") { NestedKey(time: $0) }

@@ -26,6 +26,8 @@ struct TranscriptNoteRow: View {
 struct TranscriptNoteIndex: View {
   let notes: [MeetingNote]
   @Binding var selected: UUID?
+  let canDelete: Bool
+  let delete: (UUID) -> Void
 
   var body: some View {
     List(selection: $selected) {
@@ -40,6 +42,9 @@ struct TranscriptNoteIndex: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .contentShape(Rectangle())
           .tag(note.id)
+          .contextMenu {
+            Button("Delete Note", role: .destructive) { delete(note.id) }.disabled(!canDelete)
+          }
         }
       }
     }

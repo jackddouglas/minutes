@@ -48,7 +48,10 @@ struct RecordingIndicator: View {
   }
 }
 
-/// The stop key: a faint round ground that deepens on hover and press.
+/// The stop key: a neutral round ground in the bar's own grey, with a white or
+/// black glyph. The ground is an explicit colour rather than a translucent
+/// primary: glass renders those vibrantly, and a 10% primary measured 1.06:1
+/// against the pill.
 private struct StopKeyStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     StopKey(configuration: configuration)
@@ -57,15 +60,22 @@ private struct StopKeyStyle: ButtonStyle {
   private struct StopKey: View {
     let configuration: ButtonStyleConfiguration
     @ViewState private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-      let ground = configuration.isPressed ? 0.22 : hovering ? 0.16 : 0.1
+      let dark = colorScheme == .dark
+      let level = configuration.isPressed ? 2 : hovering ? 1 : 0
+      let ground =
+        dark
+        ? Color.white.opacity([0.18, 0.24, 0.32][level])
+        : Color.black.opacity([0.08, 0.12, 0.18][level])
       configuration.label
-        .foregroundStyle(.primary)
+        .foregroundStyle(dark ? Color.white : Color.black.opacity(0.85))
         .frame(width: 30, height: 30)
-        .background(.primary.opacity(ground), in: Circle())
+        .background(ground, in: Circle())
         .contentShape(Circle())
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: level)
     }
   }
 }

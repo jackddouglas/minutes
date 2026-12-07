@@ -11,7 +11,7 @@ done
 xcrun swiftc -emit-library -emit-module -module-name MinutesCore Sources/MinutesCore/*.swift \
   -o "$work/libMinutesCore.dylib" -emit-module-path "$work/MinutesCore.swiftmodule"
 # Glass does not render offscreen: stand in a flat capsule of similar tone.
-sed 's/content.glassEffect(.regular, in: Capsule())/content.background(Color(white: 0.21), in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }/' \
+sed 's/content.glassEffect(.regular, in: Capsule())/content.background(.quaternary, in: Capsule()).overlay { Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }/' \
   "$work/RecordingIndicator.swift" | cat - verification/recording-bar/probe.swift > "$work/Preview.swift"
 xcrun swiftc -parse-as-library -I "$work" -L "$work" -lMinutesCore -Xlinker -rpath -Xlinker "$work" \
   "$work"/RecordingView.swift "$work"/RecorderFaceplate.swift "$work"/RecordingLevels.swift \
