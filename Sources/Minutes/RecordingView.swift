@@ -151,6 +151,12 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
             .accessibilityHidden(!isRecording)
           }
         }
+        // Centre the ink beside the key, from the first line's cap height to the
+        // clock's baseline. The line boxes carry descender space the digits never
+        // use, which would leave the clock low.
+        .alignmentGuide(VerticalAlignment.center) { d in
+          (d[.firstTextBaseline] - firstLineCapHeight(compact: compact) + d[.lastTextBaseline]) / 2
+        }
         Spacer(minLength: 0)
         VStack(spacing: 10) {
           Button(action: onTransport) {
@@ -198,6 +204,18 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
       RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
     }
     .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
+  }
+
+  /// The cap height of the first line beside the key: the working label, the
+  /// next recording's name, or the clock itself.
+  private func firstLineCapHeight(compact: Bool) -> CGFloat {
+    if faceplate.working != nil {
+      return NSFont.systemFont(ofSize: 9, weight: .semibold).capHeight
+    }
+    if faceplate.nextTitle != nil && !isRecording {
+      return NSFont.systemFont(ofSize: 12, weight: .medium).capHeight
+    }
+    return NSFont.monospacedSystemFont(ofSize: compact ? 27 : 34, weight: .light).capHeight
   }
 
   /// The compact layout: meters, timer and key in one narrow bar.
@@ -326,6 +344,7 @@ private struct RecordingMeter<Source: View>: View {
   @ViewBuilder let source: Source
   private static var statusDot: CGFloat { 4 }
   private static var statusGap: CGFloat { 4 }
+  private static var headerHeight: CGFloat { 16 }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -351,6 +370,9 @@ private struct RecordingMeter<Source: View>: View {
           trailing
         }
       }
+      // One height for every header, whatever control it carries, so the two
+      // dials line up and do not move when the preview switch leaves.
+      .frame(height: Self.headerHeight)
       VUDial(amount: level.amount(at: now), compact: compact)
         .frame(height: compact ? 88 : 106)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: level.amount(at: now))

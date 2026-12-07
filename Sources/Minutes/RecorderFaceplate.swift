@@ -243,7 +243,8 @@ struct RecorderTapeView: View {
   /// The printed meeting. For a calendar meeting the whole legend is a key
   /// that fills in the next recording, or clears it again.
   @ViewBuilder private func legend(_ tape: RecorderTape) -> some View {
-    let content = HStack(spacing: 10) {
+    // On the first baseline, so the smaller tag and detail sit on the title's line.
+    let content = HStack(alignment: .firstTextBaseline, spacing: 10) {
       HStack(spacing: 5) {
         if tape.isLive {
           Circle().fill(RecorderFinish.orange).frame(width: 5, height: 5)
@@ -374,13 +375,15 @@ struct RecorderTitleField: View {
         .help(isEmpty ? "Name the next recording" : "Rename the next recording")
         .accessibilityLabel(isEmpty ? "Name this recording" : "Next recording, \(title)")
       }
-      if !isEmpty {
+      // Only at rest, just after the name. While typing, a click outside the
+      // field ends editing first, so a clear key there could never be pressed.
+      if !isEmpty && !editing {
         Button(action: clear) {
           Image(systemName: "xmark.circle.fill").font(.system(size: 11))
             .foregroundStyle(.tertiary)
         }
         .buttonStyle(.plain)
-        .opacity(hovering || focused ? 1 : 0)
+        .opacity(hovering ? 1 : 0)
         .help(
           fromCalendar
             ? "Clear the recording’s name and speakers" : "Clear the recording’s name"
