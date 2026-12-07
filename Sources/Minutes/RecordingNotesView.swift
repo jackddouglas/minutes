@@ -25,8 +25,6 @@ struct RecordingNotesView: View {
                   .onAppear { focus = .note(note.id) }
                   .onSubmit { model.finishNoteEdit() }
                   .onExitCommand { model.cancelNoteEdit() }
-                Button { model.finishNoteEdit() } label: { Image(systemName: "checkmark") }
-                  .buttonStyle(.borderless).accessibilityLabel("Save edited note")
               } else {
                 Button { model.editRecordingNote(note) } label: {
                   Text(note.text).font(.system(size: 15))
