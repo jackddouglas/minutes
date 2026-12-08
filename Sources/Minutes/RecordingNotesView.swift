@@ -28,7 +28,8 @@ struct RecordingNotesView: View {
   private typealias Field = RecordingNoteField
   @ViewState private var titleDraft = ""
   @FocusState private var focus: Field?
-  @ViewState private var arrowMonitor: Any?
+  @ViewState private var repeatTask: Task<Void, Never>?
+  @ViewState private var heldArrow: UInt16?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     @Bindable var model = model
@@ -49,11 +50,10 @@ struct RecordingNotesView: View {
             HStack(alignment: .firstTextBaseline, spacing: 15) {
               stamp(MarkdownExporter.timestamp(note.time))
               if model.editingNoteID == note.id {
-                TextField("Write a note…", text: $model.editedNoteText, axis: .vertical)
-                  .textFieldStyle(.plain).font(.system(size: 15)).focused($focus, equals: .note(note.id))
+                RecordingNoteEditor(text: $model.editedNoteText,
+                  submit: { model.finishNoteEdit() }, cancel: model.cancelNoteEdit)
+                  .focused($focus, equals: .note(note.id))
                   .onAppear { focus = .note(note.id) }
-                  .onSubmit { model.finishNoteEdit() }
-                  .onExitCommand { model.cancelNoteEdit() }
               } else {
                 Button { model.editRecordingNote(note) } label: {
                   Text(note.text).font(.system(size: 15))
@@ -71,6 +71,7 @@ struct RecordingNotesView: View {
                 }
               }
               .transition(.opacity.combined(with: .offset(y: 4)))
+              .id(Field.note(note.id))
           }
           // Laid out as the note rows are, so an edited note's outline and this
           // one match. A vertical field keeps one text view whether focused or
@@ -96,16 +97,20 @@ struct RecordingNotesView: View {
             }
             .background { fieldFrame(focused: focus == .composer) }
             .contentShape(Rectangle()).onTapGesture { focus = .composer }
-            .padding(.top, 5).id("composer")
-        }.padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 80)
+            .padding(.top, 5).id(Field.composer)
+        }.padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 12)
           .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: meeting.notes.count)
       }
-      .onChange(of: meeting.notes.count) { proxy.scrollTo("composer", anchor: .bottom) }
+      .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 68) }
+      .onChange(of: focus) { _, field in
+        if let field, field != .title { proxy.scrollTo(field) }
+      }
+      .onChange(of: meeting.notes.count) { old, new in
+        if new > old { proxy.scrollTo(Field.composer, anchor: .bottom) }
+      }
     }
-    .onAppear {
-      focus = .composer
-      watchArrows()
-    }
+    .background { RecordingNoteKeys(handle: handleArrow) }
+    .onAppear { focus = .composer }
     .onChange(of: focus) { previous, next in
       if previous == .title {
         model.renameMeeting(meeting, to: titleDraft)
@@ -115,10 +120,12 @@ struct RecordingNotesView: View {
         model.finishNoteEdit()
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+      stopRepeating()
+    }
     .onDisappear {
+      stopRepeating()
       model.finishNoteEdit()
-      if let arrowMonitor { NSEvent.removeMonitor(arrowMonitor) }
-      arrowMonitor = nil
     }
   }
   private func fieldFrame(focused: Bool) -> some View {
@@ -129,36 +136,64 @@ struct RecordingNotesView: View {
         lineWidth: focused ? 1.5 : 1)
     }
   }
-  /// Up and Down move between notes while typing in one, as long as the caret
-  /// is on the field's first or last line; inside a longer note they move the caret.
-  private func watchArrows() {
-    guard arrowMonitor == nil else { return }
+  /// Plain arrows step between saved notes. In the composer, leave a multiline draft at its edge.
+  private func handleArrow(_ event: NSEvent) -> Bool {
     let meetingID = meeting.id
-    arrowMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-      let up = event.keyCode == 126
-      guard up || event.keyCode == 125,
-        event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]),
-        let editor = event.window?.firstResponder as? NSTextView,
-        Self.caretOnEdgeLine(of: editor, up: up)
-      else { return event }
-      let handled = MainActor.assumeIsolated { move(up: up, meetingID: meetingID) }
-      return handled ? nil : event
+    if event.type == .keyUp {
+      if event.keyCode == heldArrow { stopRepeating() }
+      return false
     }
+    guard event.type == .keyDown, [125, 126].contains(event.keyCode),
+      event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]),
+      let window = event.window
+    else {
+      stopRepeating()
+      return false
+    }
+    if heldArrow == event.keyCode && event.isARepeat { return true }
+    stopRepeating()
+    let up = event.keyCode == 126
+    guard let editor = window.firstResponder as? NSTextView, !editor.hasMarkedText(),
+      model.editingNoteID != nil || Self.caretOnEdgeLine(of: editor, up: up)
+    else { return false }
+    let moved = move(up: up, meetingID: meetingID)
+    guard moved || model.editingNoteID != nil else { return false }
+    // Keep consuming native repeats through focus handoffs and at the ends of the list.
+    heldArrow = event.keyCode
+    if moved {
+      repeatTask = Task { @MainActor in
+        do {
+          try await Task.sleep(for: .milliseconds(120))
+          while !Task.isCancelled, move(up: up, meetingID: meetingID) {
+            try await Task.sleep(for: .milliseconds(28))
+          }
+        } catch {}
+      }
+    }
+    return true
   }
+
+  private func stopRepeating() {
+    repeatTask?.cancel()
+    repeatTask = nil
+    heldArrow = nil
+  }
+
   /// Moves to the next or previous note, or back to the composer below them.
   private func move(up: Bool, meetingID: Meeting.ID) -> Bool {
-    guard let current = focus,
+    guard let current = model.editingNoteID.map(Field.note) ?? focus,
       let notes = model.meetings.first(where: { $0.id == meetingID })?.notes,
       let target = current.moved(up: up, through: notes.map(\.id))
     else { return false }
     switch target {
     case .title: return false
     case .composer:
-      model.finishNoteEdit()
+      guard model.finishNoteEdit() else { return false }
       focus = .composer
     case .note(let id):
       guard let note = notes.first(where: { $0.id == id }) else { return false }
       model.editRecordingNote(note)
+      return model.editingNoteID == id
     }
     return true
   }
@@ -184,5 +219,31 @@ struct RecordingNotesView: View {
   private func save() {
     model.saveRecordingNote()
     focus = .composer
+  }
+}
+
+/// Handle keys only in the window containing these recording notes.
+private struct RecordingNoteKeys: NSViewRepresentable {
+  let handle: (NSEvent) -> Bool
+
+  func makeNSView(context: Context) -> Monitor { Monitor() }
+  func updateNSView(_ view: Monitor, context: Context) { view.handle = handle }
+
+  static func dismantleNSView(_ view: Monitor, coordinator: ()) { view.handle = nil }
+
+  final class Monitor: NSView {
+    var handle: ((NSEvent) -> Bool)?
+    private var token: Any?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let token { NSEvent.removeMonitor(token) }
+      token = nil
+      guard window != nil else { return }
+      token = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+        guard let self, let window = self.window, (event.window ?? NSApp.keyWindow) === window else { return event }
+        return self.handle?(event) == true ? nil : event
+      }
+    }
   }
 }
