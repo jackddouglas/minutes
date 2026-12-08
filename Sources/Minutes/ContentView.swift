@@ -20,6 +20,8 @@ struct ContentView: View {
   @ViewState private var reviewingMeeting: Meeting?
   @ViewState private var datingMeeting: Meeting?
   @ViewState private var recordingDate = Date()
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ViewState private var scrolledMeetingID: Meeting.ID?
   @ViewState private var sidebarNow = Date()
 
   private var filteredMeetings: [Meeting] {
@@ -44,9 +46,11 @@ struct ContentView: View {
         // Keep inspector presentation from renegotiating the sidebar's width.
         .navigationSplitViewColumnWidth(min: 320, ideal: 550)
     }
-    // Before and during capture an editable name field stands in for the title. The
-    // title stays, empty, because removing it also drops the trailing toolbar layout.
-    .navigationTitle(showsNameField ? "" : model.selectedMeeting?.title ?? "")
+    .navigationTitle(model.selectedMeeting?.title ?? "")
+    .background {
+      WindowTitleFade(meetingID: model.selection, visible: showsWindowTitle, reduceMotion: reduceMotion)
+    }
+    .onPreferenceChange(ScrolledMeetingTitle.self) { scrolledMeetingID = $0 }
     .toolbar { meetingToolbar }
     .onChange(of: model.selectedMeeting?.notes.isEmpty) { _, empty in
       if inspector == .notes && empty != false { inspector = nil }
@@ -191,14 +195,6 @@ struct ContentView: View {
   }
 
   @ToolbarContentBuilder private var meetingToolbar: some ToolbarContent {
-    if showsNameField {
-      if #available(macOS 26.0, *) {
-        ToolbarItem(placement: .navigation) { MeetingNameField(model: model) }
-          .sharedBackgroundVisibility(.hidden)
-      } else {
-        ToolbarItem(placement: .navigation) { MeetingNameField(model: model) }
-      }
-    }
     ToolbarItemGroup(placement: .primaryAction) {
       if model.selectedMeeting == nil {
         Menu {
@@ -329,8 +325,10 @@ struct ContentView: View {
     meetingName = meeting.title
   }
 
-  private var showsNameField: Bool {
-    model.recordingMeetingID != nil && model.selection == model.recordingMeetingID
+  private var showsWindowTitle: Bool {
+    guard let meeting = model.selectedMeeting else { return false }
+    return (!meeting.isTranscribed && meeting.id != model.recordingMeetingID)
+      || scrolledMeetingID == meeting.id
   }
 
   private func dayTitle(_ date: Date) -> String {
@@ -368,42 +366,21 @@ struct ContentView: View {
 
 }
 
-/// Names a new meeting before capture, or the meeting being recorded during it.
-private struct MeetingNameField: View {
-  @Bindable var model: AppModel
-  @ViewState private var draft = ""
-  @FocusState private var focused: Bool
-
-  private var recording: Meeting? {
-    model.recordingMeetingID.flatMap { id in model.meetings.first { $0.id == id } }
+private struct ScrolledMeetingTitle: PreferenceKey {
+  static let defaultValue: Meeting.ID? = nil
+  static func reduce(value: inout Meeting.ID?, nextValue: () -> Meeting.ID?) {
+    value = nextValue() ?? value
   }
+}
 
-  var body: some View {
-    TextField("Meeting name", text: $draft, prompt: Text(Meeting.untitled))
-      .textFieldStyle(.plain)
-      .font(.title3.weight(.semibold))
-      .frame(minWidth: 160, idealWidth: 320, maxWidth: 420)
-      .focused($focused)
-      .help("Meeting name")
-      .disabled(model.isBusy)
-      .onAppear(perform: load)
-      .onChange(of: model.recordingMeetingID) { load() }
-      .onChange(of: model.title) { if recording == nil, draft != model.title { load() } }
-      // A new meeting takes the name as typed; a recording is renamed once editing ends.
-      .onChange(of: draft) { if recording == nil { model.title = draft } }
-      .onSubmit(commit)
-      .onChange(of: focused) { if !focused { commit() } }
-  }
+struct MeetingHeadingVisibility: ViewModifier {
+  let meetingID: Meeting.ID
+  @State private var visible = true
 
-  private func load() { draft = recording?.title ?? model.title }
-
-  private func commit() {
-    guard let meeting = recording else { return }
-    if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      draft = meeting.title
-    } else {
-      model.renameMeeting(meeting, to: draft)
-    }
+  func body(content: Content) -> some View {
+    content
+      .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+      .preference(key: ScrolledMeetingTitle.self, value: visible ? nil : meetingID)
   }
 }
 
@@ -661,6 +638,7 @@ private struct TranscriptView: View {
         VStack(alignment: .leading, spacing: 24) {
           VStack(alignment: .leading, spacing: 24) {
             Text(meeting.title).font(.largeTitle.bold()).textSelection(.enabled)
+              .modifier(MeetingHeadingVisibility(meetingID: meeting.id))
             HStack {
               Text(
                 meeting.date, format: .dateTime.weekday(.wide).month(.wide).day().hour().minute())
@@ -701,6 +679,7 @@ private struct TranscriptView: View {
           }
         }.padding(28).padding(.bottom, 100).frame(maxWidth: 860).frame(maxWidth: .infinity)
       }
+      .modifier(TranscriptToolbarEdge())
       .background {
         Color(nsColor: .windowBackgroundColor)
         if !matches.isEmpty {
@@ -810,6 +789,27 @@ private struct SidebarToolbarBlur: NSViewRepresentable {
   }
 
   func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private struct TranscriptToolbarEdge: ViewModifier {
+  @Environment(\.displayScale) private var displayScale
+  @State private var scrolled = false
+
+  func body(content: Content) -> some View {
+    content
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentOffset.y + geometry.contentInsets.top > 0.5
+      } action: { _, value in
+        scrolled = value
+      }
+      .overlay(alignment: .top) {
+        if !scrolled {
+          // AppKit can leave a one-pixel separator on the first transcript at rest.
+          Color(nsColor: .windowBackgroundColor).frame(height: 1 / displayScale)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+      }
+  }
 }
 
 private struct SidebarToolbarScrollEdge: ViewModifier {

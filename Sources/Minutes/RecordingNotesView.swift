@@ -4,12 +4,13 @@ import SwiftUI
 
 /// Where typing goes in the recording's notes: the composer, or a note being edited.
 enum RecordingNoteField: Hashable {
-  case composer, note(UUID)
+  case title, composer, note(UUID)
 
   /// Up and Down walk the notes in order; the composer sits below the last one.
   func moved(up: Bool, through notes: [UUID]) -> Self? {
     let index: Int
     switch self {
+    case .title: return nil
     case .composer: index = notes.count
     case .note(let id):
       guard let found = notes.firstIndex(of: id) else { return nil }
@@ -25,6 +26,7 @@ struct RecordingNotesView: View {
   let model: AppModel
   let meeting: Meeting
   private typealias Field = RecordingNoteField
+  @ViewState private var titleDraft = ""
   @FocusState private var focus: Field?
   @ViewState private var arrowMonitor: Any?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,7 +35,13 @@ struct RecordingNotesView: View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-          Text(meeting.title).font(.largeTitle.bold())
+          TextField("Meeting name", text: $titleDraft, axis: .vertical)
+            .textFieldStyle(.plain).font(.largeTitle.bold())
+            .focused($focus, equals: .title)
+            .disabled(model.isBusy)
+            .onChange(of: meeting.title, initial: true) { _, title in titleDraft = title }
+            .onSubmit { focus = .composer }
+            .modifier(MeetingHeadingVisibility(meetingID: meeting.id))
           Text(meeting.date, format: .dateTime.weekday(.wide).month(.wide).day().hour().minute())
             .font(.subheadline).foregroundStyle(.secondary).padding(.top, 5)
           Text("Notes").font(.headline).padding(.top, 32).padding(.bottom, 10)
@@ -99,6 +107,10 @@ struct RecordingNotesView: View {
       watchArrows()
     }
     .onChange(of: focus) { previous, next in
+      if previous == .title {
+        model.renameMeeting(meeting, to: titleDraft)
+        titleDraft = model.meetings.first { $0.id == meeting.id }?.title ?? meeting.title
+      }
       if case .note(let id) = previous, next != previous, model.editingNoteID == id {
         model.finishNoteEdit()
       }
@@ -140,6 +152,7 @@ struct RecordingNotesView: View {
       let target = current.moved(up: up, through: notes.map(\.id))
     else { return false }
     switch target {
+    case .title: return false
     case .composer:
       model.finishNoteEdit()
       focus = .composer

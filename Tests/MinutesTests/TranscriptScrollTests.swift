@@ -78,7 +78,34 @@ import Testing
 
   let scroll = try #require(longTranscript(in: root))
   let document = try #require(scroll.documentView)
+  func searchField(in view: NSView) -> NSSearchField? {
+    if let field = view as? NSSearchField { return field }
+    return view.subviews.lazy.compactMap { searchField(in: $0) }.first
+  }
+  func searchTrailingInset() throws -> CGFloat {
+    let frameView = try #require(root.superview)
+    let field = try #require(searchField(in: frameView))
+    return window.frame.width - field.convert(field.bounds, to: nil).maxX
+  }
+  let initialInset = try searchTrailingInset()
+  // Only the two inspector buttons and their margins follow the search field.
+  #expect(initialInset < 150)
   let top = scroll.contentView.bounds.minY
+  func titleView() throws -> NSView {
+    func find(in view: NSView) -> NSTextField? {
+      if view === root { return nil }
+      if let field = view as? NSTextField, field.stringValue == window.title { return field }
+      for child in view.subviews {
+        if let field = find(in: child) { return field }
+      }
+      return nil
+    }
+    let frame = try #require(root.superview)
+    return try #require(find(in: frame))
+  }
+  #expect(window.title == long.title)
+  let nativeTitle = try titleView()
+  #expect(nativeTitle.alphaValue == 0)
   func wheel(_ pixels: Int32, phase: Int64) async throws {
     let cgEvent = try #require(CGEvent(
       scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: pixels, wheel2: 0, wheel3: 0))
@@ -90,8 +117,16 @@ import Testing
   for depth in [6000, 19000, 33000] {
     scroll.contentView.scroll(to: NSPoint(x: 0, y: depth))
     scroll.reflectScrolledClipView(scroll.contentView)
-    try await Task.sleep(for: .milliseconds(300))
+    var sawPartialOpacity = false
+    for _ in 0..<20 {
+      try await Task.sleep(for: .milliseconds(15))
+      let opacity = nativeTitle.layer?.presentation()?.opacity ?? Float(nativeTitle.alphaValue)
+      if opacity > 0 && opacity < 1 { sawPartialOpacity = true }
+    }
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(sawPartialOpacity) }
     #expect(scroll.contentView.bounds.minY > top + 3500)
+    #expect(nativeTitle.alphaValue == 1)
+    #expect(abs(try searchTrailingInset() - initialInset) < 2)
     var edgeHeights: Set<Int> = []
     try await wheel(60, phase: 1)
     for _ in 0..<500 {
@@ -115,5 +150,25 @@ import Testing
     edgeHeights.insert(Int(document.frame.height))
     #expect(edgeHeights.count == 1)
     #expect(abs(scroll.contentView.bounds.minY - top) < 1)
+    #expect(nativeTitle.alphaValue == 0)
   }
+
+  var recording = Meeting(title: "Live notes")
+  for index in 0..<200 {
+    recording.addNote(.init(time: Double(index), text: "Note \(index)"))
+  }
+  model.meetings.insert(recording, at: 0)
+  model.recordingDidStart(recording)
+  model.selection = recording.id
+  try await Task.sleep(for: .milliseconds(600))
+  let notes = try #require(longTranscript(in: root))
+  func scrollNotes(to y: CGFloat) async throws {
+    notes.contentView.scroll(to: NSPoint(x: 0, y: y))
+    notes.reflectScrolledClipView(notes.contentView)
+    try await Task.sleep(for: .milliseconds(300))
+  }
+  try await scrollNotes(to: 3000)
+  #expect(try titleView().alphaValue == 1)
+  try await scrollNotes(to: -notes.contentInsets.top)
+  #expect(try titleView().alphaValue == 0)
 }
