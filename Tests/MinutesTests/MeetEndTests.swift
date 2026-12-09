@@ -2,94 +2,81 @@ import Testing
 
 @testable import Minutes
 
-private let speaking = CallStreams(input: true, output: true)
-private let quiet = CallStreams(input: false, output: false)
-
-@Test func meetEndRequiresInputAndFiveConsecutiveSeconds() {
+@Test(arguments: [0, 5, 30, 60])
+func micReleaseStopsAtConfiguredDelay(_ delay: Int) {
   var detector = MeetEndDetector()
-  for t in 0...40 { detector.observe(quiet, at: Double(t)) }
-  #expect(detector.reminderID == nil)
-  detector.observe(speaking, at: 41)
-  for t in 42...46 { detector.observe(quiet, at: Double(t)) }
-  #expect(detector.reminderID == nil)
-  detector.observe(quiet, at: 47)
-  #expect(detector.reminderID != nil)
-  detector.keepRecording()
-  #expect(detector.action(autoStopDelay: 5, displayed: nil) == nil)
-  for t in 48...87 { detector.observe(quiet, at: Double(t)) }
-  #expect(detector.reminderID == nil)
+  for t in 0...65 {
+    detector.observe(inputActive: false, at: Double(t))
+    #expect(detector.action(autoStopDelay: delay, displayed: nil) == nil)
+  }
+  for t in 66...131 {
+    detector.observe(inputActive: true, at: Double(t))
+    #expect(detector.action(autoStopDelay: delay, displayed: nil) == nil)
+  }
+  for elapsed in 0...delay {
+    detector.observe(inputActive: false, at: Double(132 + elapsed))
+    #expect(detector.action(autoStopDelay: delay, displayed: nil) == (elapsed == delay ? .stop : nil))
+  }
 }
 
-@Test(arguments: [CallStreams(input: true, output: false), CallStreams(input: false, output: true)])
-func meetEndResumedStreamWithdrawsAndRearms(_ resumed: CallStreams) {
+@Test func micReacquisitionRestartsGracePeriod() {
   var detector = MeetEndDetector()
-  detector.observe(speaking, at: 0)
-  for t in 1...5 { detector.observe(quiet, at: Double(t)) }
-  detector.observe(resumed, at: 6)
-  for t in 7...11 { detector.observe(quiet, at: Double(t)) }
-  #expect(detector.reminderID == nil)
-  detector.observe(quiet, at: 12)
-  let first = detector.reminderID
-  #expect(first != nil)
-  detector.observe(resumed, at: 13)
-  #expect(detector.reminderID == nil)
-  for t in 14...19 { detector.observe(quiet, at: Double(t)) }
-  #expect(detector.reminderID != nil && detector.reminderID != first)
+  detector.observe(inputActive: true, at: 0)
+  for t in 1...5 { detector.observe(inputActive: false, at: Double(t)) }
+  detector.observe(inputActive: true, at: 6)
+  for t in 7...11 {
+    detector.observe(inputActive: false, at: Double(t))
+    #expect(detector.action(autoStopDelay: 5, displayed: nil) == nil)
+  }
+  detector.observe(inputActive: false, at: 12)
+  #expect(detector.action(autoStopDelay: 5, displayed: nil) == .stop)
 }
 
-@Test func meetEndRejectsMissingSamples() {
+@Test func confirmedExitRequiresPreviouslyObservedMic() {
   var detector = MeetEndDetector()
-  detector.observe(speaking, at: 0)
-  detector.observe(quiet, at: 1)
-  detector.observe(quiet, at: 40)
-  #expect(detector.reminderID == nil)
-  detector.observe(nil, at: 41)
-  for t in 42...80 { detector.observe(quiet, at: Double(t)) }
-  #expect(detector.reminderID == nil)
-}
-
-@Test func automaticStopUsesFirstInactiveSample() {
-  var detector = MeetEndDetector()
-  detector.observe(quiet, at: 0)
+  detector.observe(inputActive: nil, callAppExited: true, at: 0)
   #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
-  detector.observe(CallStreams(input: true, output: false), at: 1)
-  #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
-  detector.observe(CallStreams(input: false, output: true), at: 2)
-  #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
-  detector.observe(quiet, at: 3)
+  detector.observe(inputActive: true, at: 1)
+  detector.observe(inputActive: nil, callAppExited: true, at: 2)
   #expect(detector.action(autoStopDelay: 0, displayed: nil) == .stop)
-  #expect(detector.action(autoStopDelay: nil, displayed: nil) == nil)
-  detector.observe(nil, at: 4)
+}
+
+@Test func missingSamplesCannotCompleteGracePeriod() {
+  var detector = MeetEndDetector()
+  detector.observe(inputActive: true, at: 0)
+  detector.observe(inputActive: false, at: 1)
+  detector.observe(inputActive: false, at: 40)
+  #expect(detector.action(autoStopDelay: 5, displayed: nil) == nil)
+  detector.observe(inputActive: nil, at: 41)
+  for t in 42...80 { detector.observe(inputActive: false, at: Double(t)) }
   #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
 }
 
-@Test func automaticStopTakesEffectEvenAfterReminderWasDelivered() throws {
+@Test func manualReminderCanBeWithdrawnOrDismissedUntilNextRelease() {
   var detector = MeetEndDetector()
-  detector.observe(speaking, at: 0)
-  for t in 1...6 { detector.observe(quiet, at: Double(t)) }
-  let id = try #require(detector.reminderID)
-  #expect(detector.action(autoStopDelay: nil, displayed: nil) == .show(id))
+  detector.observe(inputActive: true, at: 0)
+  for t in 1...5 { detector.observe(inputActive: false, at: Double(t)) }
+  #expect(detector.action(autoStopDelay: nil, displayed: nil) == nil)
+  detector.observe(inputActive: false, at: 6)
+  guard case .show(let id) = detector.action(autoStopDelay: nil, displayed: nil) else {
+    Issue.record("Expected a reminder after five seconds")
+    return
+  }
   #expect(detector.action(autoStopDelay: nil, displayed: id) == nil)
   #expect(detector.action(autoStopDelay: 5, displayed: id) == .stop)
-  #expect(detector.action(autoStopDelay: 5, displayed: nil) == .stop)
-  detector.observe(speaking, at: 7)
-  #expect(detector.action(autoStopDelay: 5, displayed: id) == .withdraw)
-}
-
-@Test(arguments: [CallStreams(input: true, output: false), CallStreams(input: false, output: true)])
-func automaticStopWaitsAgainAfterReconnection(_ resumed: CallStreams) {
-  var detector = MeetEndDetector()
-  detector.observe(speaking, at: 0)
-  for t in 1...10 {
-    detector.observe(quiet, at: Double(t))
-    #expect(detector.action(autoStopDelay: 10, displayed: nil) == nil)
+  detector.keepRecording()
+  for t in 7...40 {
+    detector.observe(inputActive: false, at: Double(t))
+    #expect(detector.action(autoStopDelay: 0, displayed: nil) == nil)
+    #expect(detector.action(autoStopDelay: nil, displayed: nil) == nil)
   }
-  detector.observe(resumed, at: 11)
-  #expect(detector.action(autoStopDelay: 10, displayed: nil) == nil)
-  for t in 12...21 {
-    detector.observe(quiet, at: Double(t))
-    #expect(detector.action(autoStopDelay: 10, displayed: nil) == nil)
+  detector.observe(inputActive: true, at: 41)
+  for t in 42...47 { detector.observe(inputActive: false, at: Double(t)) }
+  guard case .show(let next) = detector.action(autoStopDelay: nil, displayed: nil) else {
+    Issue.record("Expected a reminder after the next release")
+    return
   }
-  detector.observe(quiet, at: 22)
-  #expect(detector.action(autoStopDelay: 10, displayed: nil) == .stop)
+  #expect(next != id)
+  detector.observe(inputActive: true, at: 48)
+  #expect(detector.action(autoStopDelay: nil, displayed: next) == .withdraw)
 }

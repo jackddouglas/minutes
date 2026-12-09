@@ -74,7 +74,7 @@ import Testing
     url: try #require(URL(string: "https://meet.google.com/abc-defg-hij")))
   let model = makeModel()
   model.refreshSources()
-  #expect(model.currentAudioSource == .automatic)
+  #expect(model.currentAudioSource == nil)
   #expect(model.sourceID == discord.processID)
   model.prepareRecording(for: event)
   #expect(model.sourceID == safari.processID)
@@ -87,7 +87,7 @@ import Testing
   running = [discord, reopenedHelium, safari]
   let restored = makeModel()
   restored.refreshSources()
-  #expect(restored.currentAudioSource == .automatic)
+  #expect(restored.currentAudioSource == .app(reopenedHelium.bundleID))
   #expect(restored.sourceID == reopenedHelium.processID)
   restored.prepareRecording(for: event)
   #expect(restored.sourceID == reopenedHelium.processID)
@@ -131,13 +131,24 @@ import Testing
   running = []
   restored.refreshSources()
   #expect(restored.sourceID == 0)
-  #expect(restored.canStart)
+  #expect(!restored.canStart)
   restored.recordsAllSystemAudio = true
   let broad = makeModel()
   #expect(broad.canStart)
   #expect(broad.currentAudioSource == .allSystem)
   broad.recordsAllSystemAudio = false
-  #expect(broad.currentAudioSource == .automatic)
+  #expect(broad.currentAudioSource == nil)
+  broad.setInPersonMeeting(true)
+  #expect(broad.canStart)
+  #expect(broad.currentAudioSource == .microphoneOnly)
+  running = [safari, discord]
+  broad.refreshSources()
+  broad.selectSource(safari.processID)
+  #expect(broad.currentAudioSource == .app(safari.bundleID))
+  broad.isBusy = true
+  broad.selectSource(discord.processID)
+  broad.setInPersonMeeting(true)
+  #expect(broad.currentAudioSource == .app(safari.bundleID))
 }
 
 @Test @MainActor func calendarParticipantCountUsesOnlyAcceptedOtherPeople() {

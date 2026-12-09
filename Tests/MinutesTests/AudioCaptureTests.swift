@@ -3,11 +3,18 @@ import Testing
 
 @testable import Minutes
 
-private func sample(at time: Double) throws -> CMSampleBuffer {
-  let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+private func sample(at time: Double, channels: UInt32 = 1) throws -> CMSampleBuffer {
+  let layout = try #require(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels))
+  let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channelLayout: layout)
+  var description: CMAudioFormatDescription?
+  try #require(CMAudioFormatDescriptionCreate(
+    allocator: nil, asbd: format.streamDescription, layoutSize: 0, layout: nil,
+    magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &description) == noErr)
   let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
   pcm.frameLength = 16_000
-  for index in 0..<16_000 { pcm.floatChannelData![0][index] = 0.25 }
+  for channel in 0..<Int(channels) {
+    pcm.floatChannelData![channel].update(repeating: channel == Int(channels) - 1 ? 0.25 : 0, count: 16_000)
+  }
   var timing = CMSampleTimingInfo(
     duration: CMTime(value: 1, timescale: 16_000),
     presentationTimeStamp: CMTime(seconds: time, preferredTimescale: 16_000),
@@ -15,7 +22,7 @@ private func sample(at time: Double) throws -> CMSampleBuffer {
   var buffer: CMSampleBuffer?
   let status = CMSampleBufferCreate(
     allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: true,
-    makeDataReadyCallback: nil, refcon: nil, formatDescription: format.formatDescription,
+    makeDataReadyCallback: nil, refcon: nil, formatDescription: description,
     sampleCount: 16_000, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
     sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &buffer)
   #expect(status == noErr)
@@ -211,4 +218,40 @@ private final class PositionUnavailableAudioFile: AVAudioFile, @unchecked Sendab
     #expect(error.localizedDescription.contains("Audio MIDI Setup"))
   }
   #expect(try AVAudioFile(forReading: directory.appendingPathComponent("microphone.caf")).length == 480)
+}
+
+@Test func microphoneWithUnspecifiedThreeChannelLayoutWritesSignal() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let sink = AudioSink(directory: directory)
+  sink.consume(try sample(at: 1, channels: 3), of: .microphone)
+  #expect(sink.takeLevels().microphone.peak == 0.25)
+  let tracks = try sink.finish()
+  let file = try AVAudioFile(forReading: #require(tracks.microphone))
+  #expect(file.processingFormat.channelCount == 1)
+  #expect(file.length == 16_000)
+  let pcm = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1024))
+  while file.framePosition < file.length {
+    try file.read(into: pcm)
+    try #require(pcm.frameLength > 0)
+    #expect(pcm.floatChannelData![0][Int(pcm.frameLength) - 1] == 0.25)
+  }
+}
+
+@Test func roomCapturePersistsItsSpeakerAnalysisAcrossReprocessing() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let sink = AudioSink(directory: directory, diarizeMicrophone: true)
+  sink.consume(try sample(at: 0), of: .microphone)
+  _ = try sink.finish()
+  let data = try Data(contentsOf: directory.appendingPathComponent("tracks.json"))
+  let tracks = try JSONDecoder().decode(AudioTracks.self, from: data)
+  #expect(tracks.diarizeMicrophone == true)
+  #expect(tracks.microphone?.lastPathComponent == "microphone.caf")
+  #expect(tracks.remote == nil)
+  #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("remote.caf").path))
+  let legacy = Data(#"{"remoteOffset":0,"microphoneOffset":0}"#.utf8)
+  #expect(try JSONDecoder().decode(AudioTracks.self, from: legacy).diarizeMicrophone == nil)
 }

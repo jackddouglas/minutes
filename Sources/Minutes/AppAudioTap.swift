@@ -16,10 +16,27 @@ struct AppAudioScope {
 
   var companionBundleIDs: [String] { Self.companions[bundleID] ?? [] }
 
-  func includes(pid: pid_t, bundle: String?, executablePath: String?) -> Bool {
-    pid == processID || bundle == bundleID
+  func includes(pid: pid_t, bundle: String?, executablePath: String?, webKitOwner: pid_t? = nil) -> Bool {
+    pid == processID || webKitOwner == processID || bundle == bundleID
       || bundle.map(companionBundleIDs.contains) == true
       || executablePath?.hasPrefix(bundlePath + "/") == true
+  }
+}
+
+protocol SystemAudioReceiver: Sendable {
+  func receive(_ pcm: AVAudioPCMBuffer, at time: Double)
+  func fail(_ error: Error)
+}
+
+extension AudioSink: SystemAudioReceiver {
+  func receive(_ pcm: AVAudioPCMBuffer, at time: Double) {
+    consume(pcm, at: time, of: .audio)
+  }
+
+  func fail(_ error: Error) {
+    guard failure == nil else { return }
+    failure = error
+    onFailure?(error.localizedDescription)
   }
 }
 
@@ -31,14 +48,29 @@ final class AppAudioTap {
   private var description: CATapDescription?
   private var processIDs: [AudioObjectID] = []
   private let queue: DispatchQueue
-  private let sink: AudioSink
+  private let sink: any SystemAudioReceiver
 
-  init(queue: DispatchQueue, sink: AudioSink) {
+  init(queue: DispatchQueue, sink: any SystemAudioReceiver) {
     self.queue = queue
     self.sink = sink
   }
 
-  func start(processes: [AudioObjectID], route: AppAudioRoute?, allSystem: Bool) throws {
+  private var route: AppAudioRoute?
+
+  func configure(processes: [AudioObjectID], allSystem: Bool) throws {
+    if let description, description.isExclusive == allSystem,
+      allSystem || processIDs == processes { return }
+    let next = allSystem ? nil : try AppAudioRoute.resolve(processes: processes)
+    if let description, description.isExclusive == allSystem, next == route {
+      try update(processes: processes)
+    } else {
+      stop()
+      try start(processes: processes, route: next, allSystem: allSystem)
+      route = next
+    }
+  }
+
+  private func start(processes: [AudioObjectID], route: AppAudioRoute?, allSystem: Bool) throws {
     do {
       processIDs = processes
       let description = Self.makeDescription(processes: processes, route: route, allSystem: allSystem)
@@ -105,7 +137,7 @@ final class AppAudioTap {
 
   // Core Audio invokes this on the capture queue. Constructing the block outside
   // MainActor prevents it from inheriting start()'s main-thread isolation.
-  nonisolated static func makeIOCallback(format: AVAudioFormat, sink: AudioSink, channels: [Int]? = nil) -> IOCallback {
+  nonisolated static func makeIOCallback(format: AVAudioFormat, sink: any SystemAudioReceiver, channels: [Int]? = nil) -> IOCallback {
     { _, input, timestamp, _, _ in
       guard timestamp.pointee.mFlags.contains(.hostTimeValid),
         let buffer = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input)
@@ -115,12 +147,9 @@ final class AppAudioTap {
         // Device-specific taps still use the explicitly resolved output pair.
         let stereoChannels = channels ?? (format.channelCount == 2 ? [0, 1] : nil)
         let captured = try stereoChannels.map { try CaptureAudioFormat.stereo(buffer, channels: $0) } ?? buffer
-        sink.consume(
-          captured, at: AVAudioTime.seconds(forHostTime: timestamp.pointee.mHostTime), of: .audio)
+        sink.receive(captured, at: AVAudioTime.seconds(forHostTime: timestamp.pointee.mHostTime))
       } catch {
-        guard sink.failure == nil else { return }
-        sink.failure = error
-        sink.onFailure?(error.localizedDescription)
+        sink.fail(error)
       }
     }
   }
@@ -136,10 +165,11 @@ final class AppAudioTap {
     if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
     tapID = kAudioObjectUnknown
     description = nil
+    route = nil
     processIDs = []
   }
 
-  func update(processes: [AudioObjectID]) throws {
+  private func update(processes: [AudioObjectID]) throws {
     guard processes != processIDs, let description, !description.isExclusive else { return }
     description.processes = processes
     var value = Unmanaged.passUnretained(description).toOpaque()

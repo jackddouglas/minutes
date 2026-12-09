@@ -5,6 +5,7 @@ struct AudioTracks: Codable, Sendable {
   var remote: URL?
   var microphone: URL?
   var remoteOffset: Double
+  var diarizeMicrophone: Bool? = nil
   var microphoneOffset: Double
 }
 
@@ -23,11 +24,21 @@ extension AVAudioPCMBuffer {
       throw MinutesError.message("The audio device returned no audio format.")
     }
     try CaptureAudioFormat.validate(raw.pointee)
-    guard sampleBuffer.numSamples > 0, sampleBuffer.numSamples <= Int(Int32.max),
-      let format = AVAudioFormat(cmAudioFormatDescription: description) as AVAudioFormat?,
+    guard sampleBuffer.numSamples > 0 else { return nil }
+    // The built-in microphone array can deliver unlabeled multichannel PCM.
+    // AVAudioFormat requires a layout for more than two channels.
+    let format: AVAudioFormat?
+    if raw.pointee.mChannelsPerFrame > 2,
+      CMAudioFormatDescriptionGetChannelLayout(description, sizeOut: nil) == nil {
+      let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | raw.pointee.mChannelsPerFrame)
+      format = AVAudioFormat(streamDescription: raw, channelLayout: layout)
+    } else {
+      format = AVAudioFormat(cmAudioFormatDescription: description)
+    }
+    guard sampleBuffer.numSamples <= Int(Int32.max), let format,
       let buffer = AVAudioPCMBuffer(
         pcmFormat: format, frameCapacity: AVAudioFrameCount(sampleBuffer.numSamples))
-    else { return nil }
+    else { throw MinutesError.message("Could not allocate a buffer for the captured audio format.") }
     buffer.frameLength = buffer.frameCapacity
     let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
       sampleBuffer, at: 0,
@@ -43,6 +54,7 @@ extension AVAudioPCMBuffer {
 enum CaptureTrack { case audio, microphone }
 
 final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+  private let diarizeMicrophone: Bool
   let directory: URL
   var files: [CaptureTrack: AVAudioFile] = [:]
   private var writtenFrames: [CaptureTrack: AVAudioFramePosition] = [:]
@@ -53,7 +65,6 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @
   private var microphoneLevel = RecordingLevelAccumulator()
   private var systemLevel = RecordingLevelAccumulator()
   private var signal = RecordingLevelAccumulator()
-  var heardSystemAudio = false
   private var heardSignal = false
 
   func takeLevels() -> RecordingLevels {
@@ -61,7 +72,8 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @
       microphone: microphoneLevel.takeReading(), system: systemLevel.takeReading())
   }
 
-  init(directory: URL, onFailure: (@Sendable (String) -> Void)? = nil) {
+  init(directory: URL, diarizeMicrophone: Bool = false, onFailure: (@Sendable (String) -> Void)? = nil) {
+    self.diarizeMicrophone = diarizeMicrophone
     self.directory = directory
     self.onFailure = onFailure
   }
@@ -145,7 +157,6 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @
       writtenFrames[outputType, default: 0] += AVAudioFramePosition(buffer.frameLength)
       switch outputType {
       case .audio:
-        heardSystemAudio = heardSystemAudio || peak > 0.001
         systemLevel.consume(buffer)
       case .microphone: microphoneLevel.consume(buffer)
       }
@@ -168,6 +179,7 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @
     let tracks = AudioTracks(
       remote: remote, microphone: microphone,
       remoteOffset: (firstTimes[.audio] ?? origin) - origin,
+      diarizeMicrophone: diarizeMicrophone ? true : nil,
       microphoneOffset: (firstTimes[.microphone] ?? origin) - origin)
     try JSONEncoder().encode(tracks).write(
       to: directory.appendingPathComponent("tracks.json"), options: .atomic)
@@ -188,28 +200,8 @@ final class AudioCapture {
   private let queue = DispatchQueue(label: "app.minutes.audio", qos: .userInitiated)
   var onFailure: ((String) -> Void)?
 
-  private var route: AppAudioRoute?
-  private var routedProcesses: [AudioObjectID] = []
-
-  func takeSystemActivity() -> Bool {
-    guard let sink else { return false }
-    return queue.sync {
-      defer { sink.heardSystemAudio = false }
-      return sink.heardSystemAudio
-    }
-  }
-
   func update(processes: [AudioObjectID]) throws {
-    guard let appTap, routedProcesses != processes else { return }
-    let next = try AppAudioRoute.resolve(processes: processes)
-    if next != route {
-      appTap.stop()
-      try appTap.start(processes: processes, route: next, allSystem: false)
-      route = next
-    } else {
-      try appTap.update(processes: processes)
-    }
-    routedProcesses = processes
+    try appTap?.configure(processes: processes, allSystem: false)
   }
 
   func levels() async -> RecordingLevels {
@@ -219,16 +211,16 @@ final class AudioCapture {
     }
   }
 
-  func start(processes: [AudioObjectID], allSystem: Bool, directory: URL) async throws {
+  func start(processes: [AudioObjectID], source: RecordingAudioSource, directory: URL) async throws {
     guard sink == nil else { throw MinutesError.message("A recording is already in progress.") }
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
       throw MinutesError.message(
         "Enable Microphone access for Minutes in System Settings → Privacy & Security.")
     }
-    let sink = AudioSink(directory: directory) { [weak self] message in
+    let sink = AudioSink(directory: directory, diarizeMicrophone: source == .microphoneOnly) { [weak self] message in
       Task { @MainActor [weak self] in self?.onFailure?(message) }
     }
-    let tap = AppAudioTap(queue: queue, sink: sink)
+    let tap = source == .microphoneOnly ? nil : AppAudioTap(queue: queue, sink: sink)
     let session = AVCaptureSession()
     do {
       guard let device = AVCaptureDevice.default(for: .audio) else {
@@ -243,9 +235,7 @@ final class AudioCapture {
       session.addOutput(output)
       try CaptureAudioFormat.configure(output, device: device)
       output.setSampleBufferDelegate(sink, queue: queue)
-      route = allSystem ? nil : try AppAudioRoute.resolve(processes: processes)
-      routedProcesses = processes
-      try tap.start(processes: processes, route: route, allSystem: allSystem)
+      try tap?.configure(processes: processes, allSystem: source == .allSystem)
       session.startRunning()
       guard session.isRunning else { throw MinutesError.message("The microphone could not start.") }
       guard let clock = session.synchronizationClock else {
@@ -265,7 +255,7 @@ final class AudioCapture {
       self.sink = sink
     } catch {
       session.stopRunning()
-      tap.stop()
+      tap?.stop()
       // Drain pending callbacks and retain any partial audio before reporting failure.
       queue.sync { _ = try? sink.finish() }
       throw error

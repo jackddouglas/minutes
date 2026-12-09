@@ -28,29 +28,33 @@ final class AppModel {
   private(set) var meetEndReminderID: UUID?
   private var explicitSourceBundleID: String?
   private var joinedBrowser: String?
-  private var recordingSource: RecordingAudioSource = .automatic
-  private var selectionPolicy = RecordingSourceSelection()
-  private var silenceDetector = SilentSourceDetector()
-  private var capturedBundles = Set<String>()
-  private(set) var suggestedSource: AudioSource?
+  private var recordingSource: RecordingAudioSource?
+  private(set) var inPersonMeeting = false
   var recordsAllSystemAudio: Bool {
     didSet { preferences.set(recordsAllSystemAudio, forKey: "recordsAllSystemAudio") }
   }
 
-  var currentAudioSource: RecordingAudioSource {
+  var currentAudioSource: RecordingAudioSource? {
     if isRecording { return recordingSource }
+    if inPersonMeeting { return .microphoneOnly }
     if recordsAllSystemAudio { return .allSystem }
-    return (explicitSourceBundleID ?? joinedBrowser).map(RecordingAudioSource.app) ?? .automatic
+    let chosen = explicitSourceBundleID ?? joinedBrowser ?? preferences.string(forKey: "lastAudioSourceBundleID")
+    guard let chosen, applications.contains(where: { $0.bundleID == chosen }) else { return nil }
+    return .app(chosen)
   }
 
   var audioSourceName: String {
     switch currentAudioSource {
     case .allSystem: return "All system audio"
+    case .microphoneOnly: return "Microphone only"
     case .app(let id): return applications.first { $0.bundleID == id }?.applicationName ?? id
-    case .automatic:
-      let names = applications.filter { capturedBundles.contains($0.bundleID) }.map(\.applicationName)
-      return isRecording && !names.isEmpty ? names.joined(separator: ", ") : "Automatic"
+    case nil: return "Choose an app"
     }
+  }
+
+  func setInPersonMeeting(_ enabled: Bool) {
+    guard !isRecording, !isBusy else { return }
+    inPersonMeeting = enabled
   }
 
   private let runningAudioSources: () -> [AudioSource]
@@ -114,6 +118,9 @@ final class AppModel {
     didSet { preferences.set(previewsMicrophone, forKey: "previewsMicrophone") }
   }
   private(set) var previewLevel = RecordingLevel()
+  private(set) var systemPreviewLevel = RecordingLevel()
+  private var systemPreviewTap: AppAudioTap?
+  private let systemPreviewQueue = DispatchQueue(label: "app.minutes.system-preview")
   var exportDirectory: URL {
     didSet { preferences.set(exportDirectory.path, forKey: "exportDirectory") }
   }
@@ -131,7 +138,7 @@ final class AppModel {
   var recordingMeetingID: UUID? { isRecording ? activeMeeting?.id : nil }
 
   var selectedMeeting: Meeting? { meetings.first { $0.id == selection } }
-  var canStart: Bool { !isBusy && !isRecording }
+  var canStart: Bool { !isBusy && !isRecording && currentAudioSource != nil }
 
   init(
     supportDirectory: URL? = nil, preferences: UserDefaults = .standard,
@@ -194,6 +201,44 @@ final class AppModel {
     recordingLevels = levels
   }
 
+  func previewSystemAudio(source: RecordingAudioSource) async {
+    guard source != .microphoneOnly, canStart, !Task.isCancelled else { return }
+    stopSystemPreview()
+    let meter = SystemPreviewMeter()
+    let tap = AppAudioTap(queue: systemPreviewQueue, sink: meter)
+    systemPreviewTap = tap
+    defer { if systemPreviewTap === tap { stopSystemPreview() } }
+    var nextScopeCheck = ContinuousClock.now
+    do {
+      while canStart, !Task.isCancelled, systemPreviewTap === tap {
+        if ContinuousClock.now >= nextScopeCheck {
+          var processes: [AudioObjectID] = []
+          if case .app(let id) = source {
+            let activity = try AppAudioActivity(applications: runningAudioSources().filter { $0.bundleID == id })
+            processes = activity.processes[id] ?? []
+          }
+          if processes.isEmpty && source != .allSystem {
+            tap.stop()
+          } else {
+            try tap.configure(processes: processes, allSystem: source == .allSystem)
+          }
+          nextScopeCheck = .now + .milliseconds(500)
+        }
+        systemPreviewLevel = try systemPreviewQueue.sync { try meter.reading() }
+        try await Task.sleep(for: .milliseconds(50))
+      }
+    } catch is CancellationError {
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+
+  func stopSystemPreview() {
+    systemPreviewTap?.stop()
+    systemPreviewTap = nil
+    systemPreviewLevel = RecordingLevel()
+  }
+
   func startMicrophonePreview() async {
     guard previewsMicrophone, !isBusy, !isRecording else { return }
     do {
@@ -238,39 +283,16 @@ final class AppModel {
   }
 
   func selectSource(_ processID: Int32) {
-    guard !isBusy, currentAudioSource != .allSystem,
+    guard !isBusy, !isRecording, !recordsAllSystemAudio,
       let source = applications.first(where: { $0.processID == processID })
     else { return }
-    if isRecording {
-      switchRecordingSource(to: .app(source.bundleID))
-      return
-    }
+    inPersonMeeting = false
     explicitSourceBundleID = source.bundleID
     sourceID = source.processID
     preferences.set(source.bundleID, forKey: "lastAudioSourceBundleID")
     if preparedCalendarMeeting != nil, source.kind == .browser {
       preferences.set(source.bundleID, forKey: "googleMeetBrowserBundleID")
     }
-  }
-
-  func selectAutomaticSource() {
-    guard !isBusy, currentAudioSource != .allSystem else { return }
-    if isRecording {
-      switchRecordingSource(to: .automatic)
-    } else {
-      explicitSourceBundleID = nil
-      joinedBrowser = nil
-    }
-  }
-
-  private func switchRecordingSource(to source: RecordingAudioSource) {
-    recordingSource = source
-    selectionPolicy = RecordingSourceSelection()
-    silenceDetector = SilentSourceDetector()
-    suggestedSource = nil
-    meetEnd = MeetEndDetector()
-    clearMeetEndNotice()
-    sampleMeetEnd()
   }
 
   /// Join in the selected browser, including a temporary browser fallback.
@@ -379,11 +401,12 @@ final class AppModel {
   }
 
   func start(systemSpeakers: Int? = nil) {
-    guard canStart else { return }
+    guard canStart, let source = currentAudioSource else { return }
     stopMicrophonePreview()
+    stopSystemPreview()
     let count = systemSpeakers ?? recordingSystemSpeakers
     let options = TranscriptionOptions(
-      quality: defaultQuality, expectedSystemSpeakers: count == 0 ? nil : count)
+      quality: defaultQuality, expectedSystemSpeakers: count == 0 || source == .microphoneOnly ? nil : count)
     isBusy = true
     status = "Starting audio capture…"
     Task {
@@ -402,11 +425,16 @@ final class AppModel {
           try await recordingSounds.beforeCapture()
         }
         applications = runningAudioSources()
-        recordingSource = currentAudioSource
-        selectionPolicy = RecordingSourceSelection()
-        let activity = try? AppAudioActivity(applications: applications)
-        let processes = activity.map(resolveProcesses) ?? []
-        try await capture.start(processes: processes, allSystem: recordingSource == .allSystem, directory: directory)
+        var processes: [AudioObjectID] = []
+        if case .app(let id) = source {
+          guard applications.contains(where: { $0.bundleID == id }) else {
+            throw MinutesError.message("The selected app is no longer running.")
+          }
+          let selected = applications.filter { $0.bundleID == id }
+          processes = try AppAudioActivity(applications: selected).processes[id] ?? []
+        }
+        try await capture.start(processes: processes, source: source, directory: directory)
+        recordingSource = source
         recordingDidStart(meeting)
       } catch {
         self.error = error.localizedDescription
@@ -423,7 +451,7 @@ final class AppModel {
     isRecording = true
     // The speakers menu keeps showing the chosen count, disabled, until the recording ends.
     consumeRecordingDraft()
-    watchMeetEnd(for: meeting.id)
+    if case .app = recordingSource { watchMeetEnd(for: meeting.id) }
     status = "Recording system audio and your microphone"
   }
 
@@ -501,52 +529,24 @@ final class AppModel {
     }
   }
 
-  private func resolveProcesses(_ activity: AppAudioActivity) -> [AudioObjectID] {
-    // Broad capture still watches supported call apps for the end-of-call reminder.
-    let source = recordingSource == .allSystem ? RecordingAudioSource.automatic : recordingSource
-    capturedBundles = selectionPolicy.resolve(source, activity: activity.streams)
-    return capturedBundles.flatMap { activity.processes[$0] ?? [] }.sorted()
-  }
-
   private func sampleMeetEnd() {
+    guard case .app(let id) = recordingSource else { return }
     let now = ProcessInfo.processInfo.systemUptime
-    let running = runningAudioSources()
-    if applications.map(\.processID) != running.map(\.processID) { applications = running }
+    let running = runningAudioSources().filter { $0.bundleID == id }
     guard let activity = try? AppAudioActivity(applications: running) else {
-      // Device changes can temporarily hide the process list. Keep the working tap.
-      meetEnd.observe(nil, at: now)
+      meetEnd.observe(inputActive: nil, at: now)
       clearMeetEndNotice()
-      silenceDetector = SilentSourceDetector()
-      suggestedSource = nil
       return
     }
     do {
-      var processes = resolveProcesses(activity)
-      let alternative = running.first {
-        !capturedBundles.contains($0.bundleID) && activity.streams[$0.bundleID]?.output == true
-      }
-      let suggestion = silenceDetector.suggestion(
-        playing: recordingSource == .allSystem ? nil : alternative?.bundleID,
-        heardAudio: capture.takeSystemActivity(), now: now)
-      if let suggestion, recordingSource == .automatic {
-        selectionPolicy.switchAfterSilence(to: suggestion)
-        processes = resolveProcesses(activity)
-        silenceDetector = SilentSourceDetector()
-        meetEnd = MeetEndDetector()
-        clearMeetEndNotice()
-      }
-      if recordingSource != .allSystem { try capture.update(processes: processes) }
-      meetEnd.observe(activity.combinedStreams(for: capturedBundles), at: now)
-      if case .app = recordingSource, suggestion != nil {
-        suggestedSource = alternative
-      } else {
-        suggestedSource = nil
-      }
+      try capture.update(processes: activity.processes[id] ?? [])
     } catch {
       self.error = error.localizedDescription
       stop()
       return
     }
+    let exited = running.isEmpty && NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+    meetEnd.observe(inputActive: activity.inputActive(for: id), callAppExited: exited, at: now)
     let settings = RecorderSettings.shared
     let delay = settings.automaticallyStopMeet ? settings.autoStopDelaySeconds : nil
     switch meetEnd.action(autoStopDelay: delay, displayed: meetEndReminderID) {
@@ -587,9 +587,8 @@ final class AppModel {
     clearMeetEndNotice()
     meetEnd = MeetEndDetector()
     explicitSourceBundleID = nil
-    suggestedSource = nil
-    silenceDetector = SilentSourceDetector()
-    capturedBundles = []
+    recordingSource = nil
+    inPersonMeeting = false
     isRecording = false
     recordingLevels = RecordingLevels()
     isBusy = true
@@ -749,6 +748,7 @@ final class AppModel {
     joinedBrowser = nil
     preparedCalendarMeeting = nil
     explicitSourceBundleID = nil
+    inPersonMeeting = false
     refreshSources()
   }
 
@@ -757,6 +757,7 @@ final class AppModel {
     guard !isBusy && !isRecording else { return }
     // The recorder lives apart from the library: leave its selection alone.
     explicitSourceBundleID = nil
+    inPersonMeeting = false
     title = meeting.title
     recordingSystemSpeakers = meeting.acceptedOtherParticipantCount
     joinedBrowser = nil

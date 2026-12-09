@@ -6,8 +6,8 @@ import Testing
 @testable import Minutes
 
 // Explicit opt-in: downloads real models and runs Core ML on synthesized speech.
-@Test(.enabled(if: ProcessInfo.processInfo.environment["MINUTES_INFERENCE_SMOKE"] == "1"))
-func localInferenceAndAutomaticMarkdown() async throws {
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MINUTES_INFERENCE_SMOKE"] == "1"), arguments: [false, true])
+func localInferenceAndAutomaticMarkdown(room: Bool) async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
     "minutes-inference-\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -50,7 +50,8 @@ func localInferenceAndAutomaticMarkdown() async throws {
     try writer?.write(from: buffer)
   }
   writer = nil
-  let tracks = AudioTracks(remote: audio, microphone: nil, remoteOffset: 0, microphoneOffset: 0)
+  let tracks = AudioTracks(remote: room ? nil : audio, microphone: room ? audio : nil, remoteOffset: 0,
+    diarizeMicrophone: room ? true : nil, microphoneOffset: 0)
   let utterances = try await TranscriptionService().transcribe(tracks) { message in print(message) }
   #expect(!utterances.isEmpty)
   #expect(Set(utterances.map(\.speaker)) == ["Speaker 1", "Speaker 2"])

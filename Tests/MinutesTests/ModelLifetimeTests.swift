@@ -15,7 +15,7 @@ import Testing
     supportDirectory: directory, preferences: preferences,
     modelIdleMinuteDuration: .milliseconds(20))
   #expect(model.modelIdleMinutes == 10)
-  model.sourceID = 1
+  model.setInPersonMeeting(true)
   #expect(model.canStart)  // Recording no longer requires a separate preparation action.
   model.modelsReady = true
   model.modelIdleMinutes = 1

@@ -1,11 +1,5 @@
 import Foundation
 
-struct CallStreams: Equatable {
-  let input: Bool
-  let output: Bool
-}
-
-/// One reminder per uninterrupted quiet stretch, after observing call input.
 struct MeetEndDetector {
   static let delaySeconds = 5
 
@@ -13,52 +7,41 @@ struct MeetEndDetector {
     case withdraw, stop, show(UUID)
   }
 
+  private var observedInput = false
+  private var releasedSince: TimeInterval?
+  private var lastSample: TimeInterval?
+  private var releaseID: UUID?
+
   func action(autoStopDelay: Int?, displayed: UUID?) -> Action? {
-    if let autoStopDelay {
-      if let quietSince, let lastSample, !keptRecording,
-        lastSample - quietSince >= Double(autoStopDelay)
-      {
-        return .stop
-      }
-      return displayed == nil ? nil : .withdraw
-    }
-    if let reminderID {
-      return reminderID == displayed ? nil : .show(reminderID)
-    }
-    return displayed == nil ? nil : .withdraw
+    guard let releaseID, let releasedSince, let lastSample,
+      lastSample - releasedSince >= Double(autoStopDelay ?? Self.delaySeconds)
+    else { return displayed == nil ? nil : .withdraw }
+    if autoStopDelay != nil { return .stop }
+    return displayed == releaseID ? nil : .show(releaseID)
   }
 
-  private var heardInput = false
-  private var quietSince: TimeInterval?
-  private var lastSample: TimeInterval?
-  private var keptRecording = false
-  private(set) var reminderID: UUID?
-
-  mutating func observe(_ streams: CallStreams?, at now: TimeInterval) {
-    guard let streams else {
+  mutating func observe(inputActive: Bool?, callAppExited: Bool = false, at now: TimeInterval) {
+    guard inputActive != nil || callAppExited else {
       self = Self()
       return
     }
     if let lastSample, now - lastSample > 2 {
-      // Sleep or a delayed poll cannot establish continuous inactivity.
-      quietSince = nil
-      reminderID = nil
+      // A delayed poll cannot establish continuous release across the gap.
+      releasedSince = nil
     }
     lastSample = now
-    if streams.input { heardInput = true }
-    if streams.input || streams.output {
-      quietSince = nil
-      keptRecording = false
-      reminderID = nil
-    } else if heardInput && !keptRecording {
-      let start = quietSince ?? now
-      quietSince = start
-      if reminderID == nil && now - start >= Double(Self.delaySeconds) { reminderID = UUID() }
+    if inputActive == true {
+      observedInput = true
+      releasedSince = nil
+      releaseID = nil
+    } else if observedInput && releasedSince == nil {
+      releasedSince = now
+      releaseID = UUID()
     }
   }
 
   mutating func keepRecording() {
-    keptRecording = true
-    reminderID = nil
+    // Require fresh mic activity before another release can trigger an action.
+    self = Self()
   }
 }

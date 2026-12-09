@@ -26,6 +26,15 @@ import Testing
   #expect(!scope.includes(pid: 84, bundle: nil, executablePath: nil))
 }
 
+@Test func sharedWebKitGPUIsIncludedOnlyForItsOwningApp() {
+  let safari = AppAudioScope(processID: 42, bundleID: "com.apple.Safari",
+    bundlePath: "/Applications/Safari.app")
+  let bundle = "com.apple.WebKit.GPU"
+  #expect(safari.includes(pid: 52, bundle: bundle, executablePath: nil, webKitOwner: 42))
+  #expect(!safari.includes(pid: 53, bundle: bundle, executablePath: nil, webKitOwner: 43))
+  #expect(!safari.includes(pid: 54, bundle: bundle, executablePath: nil))
+}
+
 @Test func faceTimeScopeIncludesConferenceDaemon() {
   let scope = AppAudioScope(
     processID: 42, bundleID: "com.apple.FaceTime",
@@ -164,4 +173,28 @@ func systemAudioExtractsOutputsThreeAndFour(commonFormat: AVAudioCommonFormat, i
   let global = AppAudioTap.makeDescription(processes: [], route: nil, allSystem: true)
   #expect(global.isExclusive)
   #expect(global.processes.isEmpty)
+}
+
+@Test func idleSystemMeterReadsTheTapAndReturnsToSilence() throws {
+  let meter = SystemPreviewMeter()
+  let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+  let callback = AppAudioTap.makeIOCallback(format: format, sink: meter)
+  let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+  pcm.frameLength = 480
+  var stamp = AudioTimeStamp()
+  stamp.mFlags = .hostTimeValid
+  stamp.mHostTime = AVAudioTime.hostTime(forSeconds: 1)
+  #expect(try meter.reading().receivedAt == nil)
+  for amplitude: Float in [0.25, 0] {
+    for channel in 0..<2 {
+      pcm.floatChannelData![channel].update(repeating: amplitude, count: Int(pcm.frameLength))
+    }
+    withUnsafePointer(to: &stamp) { time in
+      callback(time, pcm.audioBufferList, time, pcm.mutableAudioBufferList, time)
+    }
+    let level = try meter.reading()
+    #expect(level.peak == Double(amplitude))
+    #expect(level.isReceiving(at: .now))
+    #expect((level.amount(at: .now) > 0) == (amplitude > 0))
+  }
 }

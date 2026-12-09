@@ -49,19 +49,20 @@ actor TranscriptionService {
     let asr = AsrManager(config: .default)
     try await asr.loadModels(models)
     var utterances: [Utterance] = []
-    if let source = tracks.remote {
+    let roomRecording = tracks.diarizeMicrophone == true
+    if let source = roomRecording ? tracks.microphone : tracks.remote {
       let prepared = try TranscriptionAudio(source)
       defer { prepared.cleanup() }
-      let remote = prepared.url
+      let audio = prepared.url
       await progress("Transcribing the meeting…")
       var decoderState = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-      let result = try await asr.transcribe(remote, decoderState: &decoderState)
-      let remoteWords = corrections.apply(to: try words(result))
-      if !remoteWords.isEmpty {
+      let result = try await asr.transcribe(audio, decoderState: &decoderState)
+      let meetingWords = corrections.apply(to: try words(result))
+      if !meetingWords.isEmpty {
         await progress("Identifying voices in the meeting…")
         let diarizer = OfflineDiarizerManager(config: diarizationConfig)
         diarizer.initialize(models: speakerModels)
-        let diarization = try await diarizer.process(remote)
+        let diarization = try await diarizer.process(audio)
         var labels: [String: String] = [:]
         let spans = diarization.segments.sorted { $0.startTimeSeconds < $1.startTimeSeconds }.map {
           segment in
@@ -73,10 +74,10 @@ actor TranscriptionService {
             end: Double(segment.endTimeSeconds))
         }
         utterances += SpeakerAlignment.align(
-          words: remoteWords, spans: spans, offset: tracks.remoteOffset)
+          words: meetingWords, spans: spans, offset: roomRecording ? tracks.microphoneOffset : tracks.remoteOffset)
       }
     }
-    if let microphone = tracks.microphone {
+    if !roomRecording, let microphone = tracks.microphone {
       await progress("Transcribing your microphone…")
       var decoderState = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
       let result = try await asr.transcribe(microphone, decoderState: &decoderState)

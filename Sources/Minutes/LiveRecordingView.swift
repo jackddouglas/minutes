@@ -11,17 +11,9 @@ struct LiveRecordingView: View {
       levels: model.recordingLevels, startedAt: model.recordingStarted,
       canOperate: !model.isBusy, onTransport: { model.stop() }
     ) {
-      if let suggested = model.suggestedSource {
-        Button("Silent · Switch to \(suggested.applicationName)") { model.selectSource(suggested.processID) }
-          .help("The system track is silent while \(suggested.applicationName) is playing audio.")
-          .foregroundStyle(.orange)
-          .contextMenu { AudioSourceChoices(model: model) }
-      } else {
-        AudioSourceMenu(model: model)
-      }
+      Text(model.audioSourceName)
     }
     .faceplate(faceplate)
-    .contextMenu { AudioSourceChoices(model: model) }
     .task {
       while !Task.isCancelled && model.isRecording {
         await model.refreshRecordingLevels()
@@ -43,7 +35,7 @@ struct ReadyRecorderView<SystemSource: View, Accessory: View>: View {
 
   var body: some View {
     RecordingView(
-      levels: RecordingLevels(microphone: model.previewLevel), isRecording: false,
+      levels: RecordingLevels(microphone: model.previewLevel, system: model.systemPreviewLevel), isRecording: false,
       canOperate: model.canStart, onTransport: { model.start() },
       microphonePreview: $model.previewsMicrophone
     ) {
@@ -63,6 +55,12 @@ struct ReadyRecorderView<SystemSource: View, Accessory: View>: View {
         do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
       }
     }
-    .onDisappear { model.stopMicrophonePreview() }
+    .task(id: model.canStart ? model.currentAudioSource : nil) {
+      if model.canStart, let source = model.currentAudioSource { await model.previewSystemAudio(source: source) }
+    }
+    .onDisappear {
+      model.stopMicrophonePreview()
+      model.stopSystemPreview()
+    }
   }
 }

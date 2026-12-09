@@ -72,8 +72,8 @@ struct AudioSourceMenu: View {
       .contentShape(Rectangle())
     }
     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-    .disabled(model.currentAudioSource == .allSystem || model.isBusy)
-    .help(model.currentAudioSource == .allSystem ? "All system audio" : "Choose the system audio source")
+    .disabled(model.isRecording || model.isBusy)
+    .help("Choose what to record")
     .refreshingAudioSources(model)
   }
 }
@@ -82,22 +82,19 @@ struct AudioSourceChoices: View {
   @Bindable var model: AppModel
 
   var body: some View {
-    if model.currentAudioSource != .allSystem {
-      Picker("Source", selection: Binding(
-        get: { model.currentAudioSource },
-        set: {
-          if case .app(let id) = $0, let app = model.applications.first(where: { $0.bundleID == id }) {
-            model.selectSource(app.processID)
-          } else {
-            model.selectAutomaticSource()
+    if !model.isRecording && !model.isBusy {
+      if model.recordsAllSystemAudio {
+        Button("All system audio") { model.setInPersonMeeting(false) }
+      } else {
+        Section("Call app") {
+          if model.applications.isEmpty { Text("Open a supported call app") }
+          ForEach(model.applications) { app in
+            Button(app.applicationName) { model.selectSource(app.processID) }
           }
         }
-      )) {
-        Text("Automatic").tag(RecordingAudioSource.automatic)
-        ForEach(model.applications) { app in
-          Text(app.applicationName).tag(RecordingAudioSource.app(app.bundleID))
-        }
-      }.pickerStyle(.inline)
+      }
+      Divider()
+      Button("Microphone only") { model.setInPersonMeeting(true) }
     }
   }
 }

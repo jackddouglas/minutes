@@ -151,14 +151,14 @@ struct RecorderSettingsView: View {
     Form {
       Section {
         Picker("System audio", selection: $model.recordsAllSystemAudio) {
-          Text("Follow call apps").tag(false)
+          Text("One call app").tag(false)
           Text("All system audio").tag(true)
         }
         .disabled(model.isBusy || model.isRecording)
       } footer: {
         Text(model.recordsAllSystemAudio
           ? "Records audio from every app, including music and notifications."
-          : "Follows supported apps using the microphone. You can also choose an app in the recorder.")
+          : "Choose a call app in the recorder before starting. Minutes records that app for the entire call.")
       }
       Section {
         Toggle("Automatically stop and transcribe", isOn: $settings.automaticallyStopMeet)
@@ -172,7 +172,9 @@ struct RecorderSettingsView: View {
       } header: {
         Text("When a call ends")
       } footer: {
-        Text("When Minutes detects that the call has ended, it automatically stops recording and starts transcription.")
+        Text(settings.automaticallyStopMeet
+          ? "The timer starts when the selected call app releases the microphone. Using the microphone again cancels the timer."
+          : "Minutes asks if you’re finished when the selected call app has released the microphone for five seconds.")
       }
       Section("Layout") {
         HStack(spacing: 14) {
