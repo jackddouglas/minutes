@@ -104,7 +104,7 @@ struct MinutesSettingsView: View {
         }.formStyle(.grouped).scrollContentBackground(.hidden).tabItem {
           Label("General", systemImage: "gearshape")
         }
-        RecorderSettingsView()
+        RecorderSettingsView(model: model)
           .tabItem { Label("Recorder", systemImage: "record.circle") }
         Form {
           Section {

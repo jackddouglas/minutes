@@ -45,7 +45,7 @@ struct RecorderIntroView: View {
   }
 
   private var sourceName: String {
-    model.applications.first { $0.processID == model.sourceID }?.applicationName ?? "App audio"
+    model.audioSourceName
   }
 
   private var scale: CGFloat {

@@ -53,6 +53,7 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @
   private var microphoneLevel = RecordingLevelAccumulator()
   private var systemLevel = RecordingLevelAccumulator()
   private var signal = RecordingLevelAccumulator()
+  var heardSystemAudio = false
   private var heardSignal = false
 
   func takeLevels() -> RecordingLevels {
@@ -143,7 +144,9 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @
       heardSignal = heardSignal || peak > 0
       writtenFrames[outputType, default: 0] += AVAudioFramePosition(buffer.frameLength)
       switch outputType {
-      case .audio: systemLevel.consume(buffer)
+      case .audio:
+        heardSystemAudio = heardSystemAudio || peak > 0.001
+        systemLevel.consume(buffer)
       case .microphone: microphoneLevel.consume(buffer)
       }
     } catch {
@@ -185,7 +188,29 @@ final class AudioCapture {
   private let queue = DispatchQueue(label: "app.minutes.audio", qos: .userInitiated)
   var onFailure: ((String) -> Void)?
 
-  var callStreams: CallStreams? { appTap?.callStreams() }
+  private var route: AppAudioRoute?
+  private var routedProcesses: [AudioObjectID] = []
+
+  func takeSystemActivity() -> Bool {
+    guard let sink else { return false }
+    return queue.sync {
+      defer { sink.heardSystemAudio = false }
+      return sink.heardSystemAudio
+    }
+  }
+
+  func update(processes: [AudioObjectID]) throws {
+    guard let appTap, routedProcesses != processes else { return }
+    let next = try AppAudioRoute.resolve(processes: processes)
+    if next != route {
+      appTap.stop()
+      try appTap.start(processes: processes, route: next, allSystem: false)
+      route = next
+    } else {
+      try appTap.update(processes: processes)
+    }
+    routedProcesses = processes
+  }
 
   func levels() async -> RecordingLevels {
     guard let sink else { return RecordingLevels() }
@@ -194,7 +219,7 @@ final class AudioCapture {
     }
   }
 
-  func start(applicationID: pid_t, directory: URL) async throws {
+  func start(processes: [AudioObjectID], allSystem: Bool, directory: URL) async throws {
     guard sink == nil else { throw MinutesError.message("A recording is already in progress.") }
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
       throw MinutesError.message(
@@ -218,7 +243,9 @@ final class AudioCapture {
       session.addOutput(output)
       try CaptureAudioFormat.configure(output, device: device)
       output.setSampleBufferDelegate(sink, queue: queue)
-      try tap.start(applicationID: applicationID)
+      route = allSystem ? nil : try AppAudioRoute.resolve(processes: processes)
+      routedProcesses = processes
+      try tap.start(processes: processes, route: route, allSystem: allSystem)
       session.startRunning()
       guard session.isRunning else { throw MinutesError.message("The microphone could not start.") }
       guard let clock = session.synchronizationClock else {

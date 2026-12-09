@@ -153,3 +153,15 @@ func systemAudioExtractsOutputsThreeAndFour(commonFormat: AVAudioCommonFormat, i
   #expect(restored.floatChannelData![0][479] == 0.25)
   #expect(restored.floatChannelData![1][479] == -0.5)
 }
+
+@Test @MainActor func onlyAllSystemAudioCreatesAGlobalTap() {
+  let waiting = AppAudioTap.makeDescription(processes: [], route: nil, allSystem: false)
+  #expect(!waiting.isExclusive)
+  #expect(waiting.processes.isEmpty)
+  let scoped = AppAudioTap.makeDescription(processes: [42, 43], route: nil, allSystem: false)
+  #expect(!scoped.isExclusive)
+  #expect(scoped.processes == [42, 43])
+  let global = AppAudioTap.makeDescription(processes: [], route: nil, allSystem: true)
+  #expect(global.isExclusive)
+  #expect(global.processes.isEmpty)
+}

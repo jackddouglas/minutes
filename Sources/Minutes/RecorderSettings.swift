@@ -144,10 +144,22 @@ final class GlobalHotKey {
 // MARK: Settings
 
 struct RecorderSettingsView: View {
+  @Bindable var model: AppModel
   @Bindable var settings = RecorderSettings.shared
 
   var body: some View {
     Form {
+      Section {
+        Picker("System audio", selection: $model.recordsAllSystemAudio) {
+          Text("Follow call apps").tag(false)
+          Text("All system audio").tag(true)
+        }
+        .disabled(model.isBusy || model.isRecording)
+      } footer: {
+        Text(model.recordsAllSystemAudio
+          ? "Records audio from every app, including music and notifications."
+          : "Follows supported apps using the microphone. You can also choose an app in the recorder.")
+      }
       Section {
         Toggle("Automatically stop and transcribe", isOn: $settings.automaticallyStopMeet)
         if settings.automaticallyStopMeet {

@@ -62,24 +62,18 @@ struct AudioSourceMenu: View {
   @Bindable var model: AppModel
 
   var body: some View {
-    Group {
-      if let selected = model.applications.first(where: { $0.processID == model.sourceID }) {
-        Menu {
-          AudioSourceChoices(model: model)
-        } label: {
-          // A plain style lets the label inherit the meter caption's type.
-          HStack(spacing: 3) {
-            Text(selected.applicationName)
-            Image(systemName: "chevron.up.chevron.down").imageScale(.small)
-          }
-          .contentShape(Rectangle())
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("App to record")
-      } else {
-        Text("No app open")
+    Menu {
+      AudioSourceChoices(model: model)
+    } label: {
+      HStack(spacing: 3) {
+        Text(model.audioSourceName).lineLimit(1).truncationMode(.tail)
+        Image(systemName: "chevron.up.chevron.down").imageScale(.small)
       }
+      .contentShape(Rectangle())
     }
+    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+    .disabled(model.currentAudioSource == .allSystem || model.isBusy)
+    .help(model.currentAudioSource == .allSystem ? "All system audio" : "Choose the system audio source")
     .refreshingAudioSources(model)
   }
 }
@@ -88,13 +82,23 @@ struct AudioSourceChoices: View {
   @Bindable var model: AppModel
 
   var body: some View {
-    Picker(
-      "Source", selection: Binding(get: { model.sourceID }, set: { model.selectSource($0) })
-    ) {
-      ForEach(model.applications) { app in
-        Text(app.applicationName).tag(app.processID)
-      }
-    }.pickerStyle(.inline)
+    if model.currentAudioSource != .allSystem {
+      Picker("Source", selection: Binding(
+        get: { model.currentAudioSource },
+        set: {
+          if case .app(let id) = $0, let app = model.applications.first(where: { $0.bundleID == id }) {
+            model.selectSource(app.processID)
+          } else {
+            model.selectAutomaticSource()
+          }
+        }
+      )) {
+        Text("Automatic").tag(RecordingAudioSource.automatic)
+        ForEach(model.applications) { app in
+          Text(app.applicationName).tag(RecordingAudioSource.app(app.bundleID))
+        }
+      }.pickerStyle(.inline)
+    }
   }
 }
 

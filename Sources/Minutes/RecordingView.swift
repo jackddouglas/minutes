@@ -103,13 +103,14 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
         }
         RecordingMeter(
           title: "System Audio", level: levels.system, isRecording: isRecording, compact: compact,
+          showsLiveSource: true,
           trailing: faceplate.speakers.map { count in
             AnyView(RecorderSpeakersMenu(count: count, isEnabled: faceplate.speakersEnabled))
           }
         ) {
           systemSource
         }
-        .help("Audio from the selected app")
+        .help("System audio being recorded")
       }
       .padding(.horizontal, compact ? 16 : 24)
       .padding(.vertical, 20)
@@ -229,27 +230,30 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
       VUDial(amount: levels.system.amount(at: now), compact: true)
         .frame(width: 68, height: 40)
         .accessibilityElement().accessibilityLabel("System audio level")
-      HStack(spacing: 6) {
-        Circle().fill(RecorderFinish.orange.opacity(isRecording ? 1 : 0.22))
-          .frame(width: 6, height: 6)
-          .accessibilityHidden(true)
-        Group {
-          if let working = faceplate.working {
-            Text(working.duration)
-              .accessibilityLabel("\(working.label.capitalized), \(working.duration) recorded")
-          } else {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-              Text(
-                MarkdownExporter.timestamp(
-                  isRecording ? context.date.timeIntervalSince(startedAt ?? context.date) : 0))
+      VStack(spacing: 1) {
+        HStack(spacing: 6) {
+          Circle().fill(RecorderFinish.orange.opacity(isRecording ? 1 : 0.22))
+            .frame(width: 6, height: 6)
+            .accessibilityHidden(true)
+          Group {
+            if let working = faceplate.working {
+              Text(working.duration)
+                .accessibilityLabel("\(working.label.capitalized), \(working.duration) recorded")
+            } else {
+              TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(
+                  MarkdownExporter.timestamp(
+                    isRecording ? context.date.timeIntervalSince(startedAt ?? context.date) : 0))
+              }
+              .opacity(isRecording ? 1 : 0.35)
+              .accessibilityLabel("Recording duration")
             }
-            .opacity(isRecording ? 1 : 0.35)
-            .accessibilityLabel("Recording duration")
           }
+          .font(.system(size: 22, weight: .light, design: .monospaced))
+          .tracking(-1)
+          .lineLimit(1)
         }
-        .font(.system(size: 22, weight: .light, design: .monospaced))
-        .tracking(-1)
-        .lineLimit(1)
+        systemSource.font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
       }
       .frame(maxWidth: .infinity)
       Button(action: onTransport) {
@@ -338,6 +342,7 @@ private struct RecordingMeter<Source: View>: View {
   let level: RecordingLevel
   let isRecording: Bool
   let compact: Bool
+  var showsLiveSource = false
   var preview: Binding<Bool>? = nil
   /// A control at the right of the header, across from the title.
   var trailing: AnyView? = nil
@@ -376,7 +381,7 @@ private struct RecordingMeter<Source: View>: View {
       VUDial(amount: level.amount(at: now), compact: compact)
         .frame(height: compact ? 88 : 106)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: level.amount(at: now))
-      if isRecording {
+      if isRecording && !showsLiveSource {
         // Centred on the capitals; the reading below starts where the words do.
         HStack(alignment: .center, spacing: Self.statusGap) {
           Circle().fill(
@@ -403,7 +408,7 @@ private struct RecordingMeter<Source: View>: View {
         .padding(.leading, isRecording ? Self.statusDot + Self.statusGap : 0)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .accessibilityElement(children: isRecording ? .ignore : .contain)
+    .accessibilityElement(children: isRecording && !showsLiveSource ? .ignore : .contain)
     .accessibilityLabel(title)
     .accessibilityValue(
       isRecording || receiving

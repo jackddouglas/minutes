@@ -10,8 +10,18 @@ struct LiveRecordingView: View {
     RecordingView(
       levels: model.recordingLevels, startedAt: model.recordingStarted,
       canOperate: !model.isBusy, onTransport: { model.stop() }
-    )
+    ) {
+      if let suggested = model.suggestedSource {
+        Button("Silent · Switch to \(suggested.applicationName)") { model.selectSource(suggested.processID) }
+          .help("The system track is silent while \(suggested.applicationName) is playing audio.")
+          .foregroundStyle(.orange)
+          .contextMenu { AudioSourceChoices(model: model) }
+      } else {
+        AudioSourceMenu(model: model)
+      }
+    }
     .faceplate(faceplate)
+    .contextMenu { AudioSourceChoices(model: model) }
     .task {
       while !Task.isCancelled && model.isRecording {
         await model.refreshRecordingLevels()

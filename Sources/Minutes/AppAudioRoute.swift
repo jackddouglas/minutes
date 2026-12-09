@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreAudio
 
-struct AppAudioRoute {
+struct AppAudioRoute: Equatable {
   let deviceUID: String
   let streamIndex: Int
   let channelCount: UInt32
@@ -14,6 +14,8 @@ struct AppAudioRoute {
     let devices = try processes.flatMap {
       try values($0, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)
     }
+    // Apps playing on separate devices need a cross-device stereo mixdown.
+    guard Set(devices).count <= 1 else { return nil }
     guard let device = devices.first(where: { $0 == defaultDevice }) ?? devices.first ?? defaultDevice
     else { return nil }
     let scope = kAudioObjectPropertyScopeOutput
