@@ -24,6 +24,8 @@ final class RecorderPanelController: NSObject, NSWindowDelegate {
   private var movingProgrammatically = false
   private var monitors: [Any] = []
   private var clock: Timer?
+  private var busyAnimation: Timer?
+  private var busyFrame = 0
   private var introWindow: NSWindow?
 
   init(model: AppModel, openMainWindow: @escaping () -> Void) {
@@ -137,14 +139,16 @@ final class RecorderPanelController: NSObject, NSWindowDelegate {
     statusItem.menu = nil
   }
 
-  /// Idle: a waveform. Recording: a red dot and the elapsed time. Busy, for
-  /// example transcribing: an hourglass.
+  /// The recorder's face. Recording: its light lit, then the elapsed time.
+  /// Busy, for example transcribing: the grille's holes fill in turn.
   private func updateStatusItem() {
     guard let button = statusItem.button else { return }
     if model.isRecording {
+      stopBusyAnimation()
       let elapsed = Date().timeIntervalSince(model.recordingStarted ?? Date())
       let time = MarkdownExporter.timestamp(elapsed)
-      button.image = nil
+      // Redrawn each tick, so its ink follows a change of menu bar appearance.
+      button.image = MenuBarGlyph.image(.recording)
       button.attributedTitle = RecorderStatusTitle.recording(time: time)
       button.setAccessibilityLabel("Minutes, recording \(time)")
       if clock == nil {
@@ -158,10 +162,36 @@ final class RecorderPanelController: NSObject, NSWindowDelegate {
     clock = nil
     button.attributedTitle = NSAttributedString()
     let busy = model.isBusy
-    button.image = NSImage(
-      systemSymbolName: busy ? "hourglass" : "waveform",
-      accessibilityDescription: busy ? "Minutes, \(model.status)" : "Minutes")
+    if busy {
+      startBusyAnimation()
+    } else {
+      stopBusyAnimation()
+      button.image = MenuBarGlyph.image(.idle)
+    }
     button.setAccessibilityLabel(busy ? "Minutes, \(model.status)" : "Minutes")
+  }
+
+  private func startBusyAnimation() {
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      stopBusyAnimation()
+      statusItem.button?.image = MenuBarGlyph.image(.busy(frame: MenuBarGlyph.stillBusyFrame))
+      return
+    }
+    guard busyAnimation == nil else { return }
+    busyFrame = 0
+    statusItem.button?.image = MenuBarGlyph.image(.busy(frame: busyFrame))
+    busyAnimation = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.busyFrame = (self.busyFrame + 1) % MenuBarGlyph.busyFrames
+        self.statusItem.button?.image = MenuBarGlyph.image(.busy(frame: self.busyFrame))
+      }
+    }
+  }
+
+  private func stopBusyAnimation() {
+    busyAnimation?.invalidate()
+    busyAnimation = nil
   }
 
   // MARK: Modes
@@ -526,16 +556,12 @@ final class RecorderPanelDragRelay {
 
 /// The menu bar title while recording: a red dot and the elapsed time.
 enum RecorderStatusTitle {
+  /// The elapsed time after the glyph, whose light marks the recording.
   static func recording(time: String) -> NSAttributedString {
     let size = NSFont.menuBarFont(ofSize: 0).pointSize
-    let title = NSMutableAttributedString(
-      string: "\u{25CF} ",
-      attributes: [.foregroundColor: NSColor.systemRed, .font: NSFont.systemFont(ofSize: size - 3)])
-    title.append(
-      NSAttributedString(
-        string: time,
-        attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)]))
-    return title
+    return NSAttributedString(
+      string: " " + time,
+      attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)])
   }
 }
 
