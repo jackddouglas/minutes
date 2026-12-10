@@ -39,7 +39,12 @@ struct MinutesSettingsView: View {
                 set: { model.calendarMonitor.setEnabled($0) })
             )
             .disabled(model.calendarMonitor.requestingAccess)
-            if model.calendarMonitor.requestingAccess { ProgressView("Requesting permission…") }
+            if model.calendarMonitor.requestingAccess {
+              HStack(spacing: 8) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Requesting permission…").foregroundStyle(.secondary)
+              }
+            }
             Text(model.calendarMonitor.status).font(.callout).foregroundStyle(.secondary)
             if model.calendarMonitor.enabled && !model.calendarMonitor.notificationsAllowed {
               Text(
