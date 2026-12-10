@@ -11,7 +11,7 @@ final class MicrophonePreview {
 
   var isRunning: Bool { session != nil }
 
-  func start() async throws {
+  func start(deviceID: String?) async throws {
     wanted = true
     guard session == nil else { return }
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
@@ -20,7 +20,7 @@ final class MicrophonePreview {
     }
     // stop() may have been requested while the permission prompt was open.
     guard wanted, session == nil else { return }
-    guard let device = AVCaptureDevice.default(for: .audio) else {
+    guard let device = MicrophoneDevice.captureDevice(for: deviceID) else {
       throw MinutesError.message("No microphone is available.")
     }
     let session = AVCaptureSession()

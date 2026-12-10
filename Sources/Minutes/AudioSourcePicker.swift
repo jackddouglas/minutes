@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import SwiftUI
 
@@ -75,6 +76,44 @@ struct AudioSourceMenu: View {
     .disabled(model.isRecording || model.isBusy)
     .help("Choose what to record")
     .refreshingAudioSources(model)
+  }
+}
+
+/// The recorder's microphone: the chosen input as a quiet menu, set like the
+/// system-audio source so the two meters read alike.
+struct MicrophoneMenu: View {
+  @Bindable var model: AppModel
+
+  var body: some View {
+    Menu {
+      Picker(
+        "Microphone",
+        selection: Binding(get: { model.microphoneDeviceID }, set: { model.selectMicrophone($0) })
+      ) {
+        Text("System default").tag(String?.none)
+        if !model.microphones.isEmpty { Divider() }
+        ForEach(model.microphones) { device in
+          Text(device.name).tag(String?.some(device.id))
+        }
+      }
+      .pickerStyle(.inline).labelsHidden()
+    } label: {
+      HStack(spacing: 3) {
+        Text(model.microphoneName).lineLimit(1).truncationMode(.tail)
+        Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+      }
+      .contentShape(Rectangle())
+    }
+    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+    .disabled(model.isRecording || model.isBusy)
+    .help("Choose a microphone")
+    .onAppear { model.refreshMicrophones() }
+    .onReceive(
+      NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)
+    ) { _ in model.refreshMicrophones() }
+    .onReceive(
+      NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)
+    ) { _ in model.refreshMicrophones() }
   }
 }
 

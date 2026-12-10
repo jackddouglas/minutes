@@ -87,8 +87,8 @@ final class AppAudioTap {
         throw MinutesError.message("The selected app returned an unsupported audio format.")
       }
       let aggregate: [String: Any] = [
-        kAudioAggregateDeviceNameKey: "Minutes app audio",
-        kAudioAggregateDeviceUIDKey: UUID().uuidString,
+        kAudioAggregateDeviceNameKey: MicrophoneDevice.appAudioName,
+        kAudioAggregateDeviceUIDKey: MicrophoneDevice.appAudioUIDPrefix + UUID().uuidString,
         kAudioAggregateDeviceIsPrivateKey: true,
         kAudioAggregateDeviceTapAutoStartKey: true,
         kAudioAggregateDeviceTapListKey: [

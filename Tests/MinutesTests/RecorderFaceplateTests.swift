@@ -130,3 +130,18 @@ private func tape(
   #expect(
     RecorderWorkingLabel.clock(for: "Transcribing the meeting…", latestDuration: 816) == "13:36")
 }
+
+@Test func clockMovesOnlyWhenALineSitsAboveIt() {
+  for compact in [false, true] {
+    #expect(ClockLine.shift(for: .none, compact: compact) == 0)
+    let title = ClockLine.shift(for: .title, compact: compact)
+    let working = ClockLine.shift(for: .working, compact: compact)
+    #expect(title > 4 && title < 20)
+    #expect(working > 4 && working < 20)
+    // The line's baseline clears the clock's capitals.
+    let capHeight = ClockLine.clockFont(compact: compact).capHeight
+    #expect(ClockLine.baselineRise(for: .title, compact: compact) > capHeight)
+    // Whole points, so the clock never lands on a half pixel.
+    #expect(title == title.rounded() && working == working.rounded())
+  }
+}

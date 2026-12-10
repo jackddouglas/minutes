@@ -16,7 +16,31 @@ final class AppModel {
     didSet { if selection != oldValue { playback.stop() } }
   }
   var title = ""
+  /// Other participants on a call, excluding you; 0 is Automatic.
   var recordingSystemSpeakers = 0
+  /// Everyone a microphone-only recording hears, including you; 0 is Automatic.
+  var recordingRoomSpeakers = 0
+
+  /// Whether the recorder's speaker count includes you: a microphone-only
+  /// recording diarizes every voice in the room.
+  var speakersIncludeYou: Bool { currentAudioSource == .microphoneOnly }
+
+  /// The speaker count the recorder shows for its current source.
+  var recorderSpeakers: Int {
+    get { speakersIncludeYou ? recordingRoomSpeakers : recordingSystemSpeakers }
+    set {
+      if speakersIncludeYou { recordingRoomSpeakers = newValue } else { recordingSystemSpeakers = newValue }
+    }
+  }
+
+  func transcriptionOptions(
+    for source: RecordingAudioSource, systemSpeakers: Int? = nil
+  ) -> TranscriptionOptions {
+    let count =
+      source == .microphoneOnly ? recordingRoomSpeakers : systemSpeakers ?? recordingSystemSpeakers
+    return TranscriptionOptions(
+      quality: defaultQuality, expectedSystemSpeakers: count == 0 ? nil : count)
+  }
   var meetingToDelete: Meeting?
   let calendarMonitor: CalendarMonitor
   /// The calendar event a new meeting was prefilled from, so its call can be joined.
@@ -52,12 +76,34 @@ final class AppModel {
     }
   }
 
+  /// Inputs the recorder can capture from; refreshed with the audio sources.
+  private(set) var microphones: [MicrophoneDevice] = []
+  /// The chosen input's unique ID; nil follows the system default. A chosen
+  /// input that is not connected falls back to the default without being forgotten.
+  private(set) var microphoneDeviceID: String? {
+    didSet { preferences.set(microphoneDeviceID, forKey: "microphoneDeviceID") }
+  }
+
+  var microphoneName: String {
+    microphones.first { $0.id == microphoneDeviceID }?.name ?? "System default"
+  }
+
+  func refreshMicrophones() {
+    microphones = availableMicrophones()
+  }
+
+  func selectMicrophone(_ id: String?) {
+    guard !isRecording, !isBusy else { return }
+    microphoneDeviceID = id
+  }
+
   func setInPersonMeeting(_ enabled: Bool) {
     guard !isRecording, !isBusy else { return }
     inPersonMeeting = enabled
   }
 
   private let runningAudioSources: () -> [AudioSource]
+  private let availableMicrophones: () -> [MicrophoneDevice]
   private let defaultBrowserBundleID: (URL) -> String?
   var isRecording = false {
     didSet { scheduleModelUnload() }
@@ -144,6 +190,7 @@ final class AppModel {
     supportDirectory: URL? = nil, preferences: UserDefaults = .standard,
     modelIdleMinuteDuration: Duration = .seconds(60), chatGPT: ChatGPTConnection? = nil,
     runningAudioSources: @escaping () -> [AudioSource] = { AudioSource.running() },
+    availableMicrophones: @escaping () -> [MicrophoneDevice] = { MicrophoneDevice.available() },
     defaultBrowserBundleID: @escaping (URL) -> String? = { url in
       NSWorkspace.shared.urlForApplication(toOpen: url).flatMap {
         Bundle(url: $0)?.bundleIdentifier
@@ -151,6 +198,7 @@ final class AppModel {
     }
   ) {
     self.runningAudioSources = runningAudioSources
+    self.availableMicrophones = availableMicrophones
     self.defaultBrowserBundleID = defaultBrowserBundleID
     self.modelIdleMinuteDuration = modelIdleMinuteDuration
     self.preferences = preferences
@@ -164,6 +212,7 @@ final class AppModel {
     savedSpeakers = preferences.stringArray(forKey: "savedSpeakers") ?? []
     defaultMicrophoneSpeaker = preferences.string(forKey: "defaultMicrophoneSpeaker") ?? ""
     previewsMicrophone = preferences.bool(forKey: "previewsMicrophone")
+    microphoneDeviceID = preferences.string(forKey: "microphoneDeviceID")
     corrections =
       preferences.data(forKey: "transcriptCorrections").flatMap {
         try? JSONDecoder().decode(TranscriptCorrections.self, from: $0)
@@ -242,7 +291,7 @@ final class AppModel {
   func startMicrophonePreview() async {
     guard previewsMicrophone, !isBusy, !isRecording else { return }
     do {
-      try await microphonePreview.start()
+      try await microphonePreview.start(deviceID: microphoneDeviceID)
     } catch {
       previewsMicrophone = false
       self.error = error.localizedDescription
@@ -317,6 +366,7 @@ final class AppModel {
     preparedCalendarMeeting = nil
     title = ""
     recordingSystemSpeakers = 0
+    recordingRoomSpeakers = 0
     refreshSources()
   }
 
@@ -404,9 +454,7 @@ final class AppModel {
     guard canStart, let source = currentAudioSource else { return }
     stopMicrophonePreview()
     stopSystemPreview()
-    let count = systemSpeakers ?? recordingSystemSpeakers
-    let options = TranscriptionOptions(
-      quality: defaultQuality, expectedSystemSpeakers: count == 0 || source == .microphoneOnly ? nil : count)
+    let options = transcriptionOptions(for: source, systemSpeakers: systemSpeakers)
     isBusy = true
     status = "Starting audio capture…"
     Task {
@@ -433,7 +481,9 @@ final class AppModel {
           let selected = applications.filter { $0.bundleID == id }
           processes = try AppAudioActivity(applications: selected).processes[id] ?? []
         }
-        try await capture.start(processes: processes, source: source, directory: directory)
+        try await capture.start(
+          processes: processes, source: source, microphoneID: microphoneDeviceID,
+          directory: directory)
         recordingSource = source
         recordingDidStart(meeting)
       } catch {
@@ -599,6 +649,7 @@ final class AppModel {
         activeMeeting = nil
         recordingStarted = nil
         recordingSystemSpeakers = 0
+        recordingRoomSpeakers = 0
         calendarMonitor.recordingMeetingID = nil
       }
       do {
@@ -745,6 +796,7 @@ final class AppModel {
     selection = nil
     title = ""
     recordingSystemSpeakers = 0
+    recordingRoomSpeakers = 0
     joinedBrowser = nil
     preparedCalendarMeeting = nil
     explicitSourceBundleID = nil
@@ -760,6 +812,8 @@ final class AppModel {
     inPersonMeeting = false
     title = meeting.title
     recordingSystemSpeakers = meeting.acceptedOtherParticipantCount
+    let others = meeting.acceptedOtherParticipantCount
+    recordingRoomSpeakers = others == 0 ? 0 : min(RecorderSpeakers.maximum, others + 1)
     joinedBrowser = nil
     preparedCalendarMeeting = meeting
     refreshSources()

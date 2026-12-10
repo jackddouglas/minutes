@@ -211,7 +211,10 @@ final class AudioCapture {
     }
   }
 
-  func start(processes: [AudioObjectID], source: RecordingAudioSource, directory: URL) async throws {
+  func start(
+    processes: [AudioObjectID], source: RecordingAudioSource, microphoneID: String?,
+    directory: URL
+  ) async throws {
     guard sink == nil else { throw MinutesError.message("A recording is already in progress.") }
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
       throw MinutesError.message(
@@ -223,7 +226,7 @@ final class AudioCapture {
     let tap = source == .microphoneOnly ? nil : AppAudioTap(queue: queue, sink: sink)
     let session = AVCaptureSession()
     do {
-      guard let device = AVCaptureDevice.default(for: .audio) else {
+      guard let device = MicrophoneDevice.captureDevice(for: microphoneID) else {
         throw MinutesError.message("No microphone is available.")
       }
       let input = try AVCaptureDeviceInput(device: device)

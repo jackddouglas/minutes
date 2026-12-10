@@ -581,8 +581,9 @@ struct RecorderPanelContent: View {
     let recording = model.recordingMeetingID.flatMap { id in model.meetings.first { $0.id == id } }
     let latest = model.meetings.first
     return RecorderFaceplate(
-      speakers: model.currentAudioSource == .microphoneOnly ? nil : $model.recordingSystemSpeakers,
+      speakers: $model.recorderSpeakers,
       speakersEnabled: !model.isRecording && !model.isBusy,
+      speakersIncludeYou: model.speakersIncludeYou,
       tape: RecorderTape.content(
         isRecording: model.isRecording, isBusy: model.isBusy,
         recordingTitle: recording?.title ?? Meeting.untitled,

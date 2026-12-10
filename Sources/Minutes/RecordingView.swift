@@ -16,6 +16,7 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
   let systemSource: SystemSource
   let accessory: Accessory
   var faceplate = RecorderFaceplate()
+  var microphoneSource = AnyView(Text("System default"))
 
   init(
     levels: RecordingLevels, isRecording: Bool = true, startedAt: Date? = nil,
@@ -35,6 +36,14 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
   }
 
   @Environment(\.recorderFitsContent) private var fitsContent
+
+  /// What the microphone meter names below its dial: a picker before
+  /// recording, the input in use while recording.
+  func microphoneSource<Source: View>(@ViewBuilder _ source: () -> Source) -> Self {
+    var copy = self
+    copy.microphoneSource = AnyView(source())
+    return copy
+  }
 
   func faceplate(_ faceplate: RecorderFaceplate) -> Self {
     var copy = self
@@ -97,15 +106,20 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
       HStack(alignment: .top, spacing: compact ? 10 : 16) {
         RecordingMeter(
           title: "Microphone", level: levels.microphone, isRecording: isRecording,
-          compact: compact, preview: isRecording ? nil : microphonePreview
+          compact: compact, showsLiveSource: true,
+          preview: isRecording ? nil : microphonePreview
         ) {
-          Text("System default")
+          microphoneSource
         }
+        .help("Microphone being recorded")
         RecordingMeter(
           title: "System Audio", level: levels.system, isRecording: isRecording, compact: compact,
           showsLiveSource: true,
           trailing: faceplate.speakers.map { count in
-            AnyView(RecorderSpeakersMenu(count: count, isEnabled: faceplate.speakersEnabled))
+            AnyView(
+              RecorderSpeakersMenu(
+                count: count, isEnabled: faceplate.speakersEnabled,
+                includesYou: faceplate.speakersIncludeYou))
           }
         ) {
           systemSource
@@ -118,46 +132,14 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
       separator
 
       HStack(alignment: .center, spacing: 16) {
-        VStack(alignment: .leading, spacing: 2) {
-          if let working = faceplate.working {
-            Text(working.label).font(.system(size: 9, weight: .semibold)).tracking(1.4)
-              .foregroundStyle(.secondary)
-            Text(working.duration)
-              .font(.system(size: compact ? 27 : 34, weight: .light, design: .monospaced))
-              .tracking(-1.5)
-              .padding(.leading, -RecorderClockOptics.inset(size: compact ? 27 : 34))
-              .opacity(working.label == "STARTING" ? 0.35 : 1)
-              .accessibilityLabel("\(working.label.capitalized), \(working.duration) recorded")
-          } else {
-            // The next recording's name sits above the clock: typed here, or
-            // filled in from a chosen calendar meeting.
-            if let title = faceplate.nextTitle, !isRecording {
-              RecorderTitleField(
-                title: title, fromCalendar: faceplate.nextTitleFromCalendar,
-                editing: $namingRecording
-              ) { faceplate.onTape(.unprepare) }
-            }
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-              Text(
-                MarkdownExporter.timestamp(
-                  isRecording ? context.date.timeIntervalSince(startedAt ?? context.date) : 0)
-              )
-              .font(.system(size: compact ? 27 : 34, weight: .light, design: .monospaced))
-              .tracking(-1.5)
-              .contentTransition(.identity)
-              .opacity(isRecording ? 1 : 0.35)
-            }
-            .padding(.leading, -RecorderClockOptics.inset(size: compact ? 27 : 34))
-            .accessibilityLabel("Recording duration")
-            .accessibilityHidden(!isRecording)
+        // Only the clock takes part in layout, so nothing moves while the name is
+        // typed, finished or cleared. The line above rides on the clock's
+        // baseline, and the clock sits lower to make room for it.
+        clock(compact: compact)
+          .overlay(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+            lineAboveClock(compact: compact)
           }
-        }
-        // Centre the ink beside the key, from the first line's cap height to the
-        // clock's baseline. The line boxes carry descender space the digits never
-        // use, which would leave the clock low.
-        .alignmentGuide(VerticalAlignment.center) { d in
-          (d[.firstTextBaseline] - firstLineCapHeight(compact: compact) + d[.lastTextBaseline]) / 2
-        }
+          .offset(y: ClockLine.shift(for: aboveClock, compact: compact))
         Spacer(minLength: 0)
         VStack(spacing: 10) {
           Button(action: onTransport) {
@@ -209,14 +191,63 @@ struct RecordingView<SystemSource: View, Accessory: View>: View {
 
   /// The cap height of the first line beside the key: the working label, the
   /// next recording's name, or the clock itself.
-  private func firstLineCapHeight(compact: Bool) -> CGFloat {
-    if faceplate.working != nil {
-      return NSFont.systemFont(ofSize: 9, weight: .semibold).capHeight
+  /// What sits above the clock: the next recording's name, or the working state.
+  private var aboveClock: ClockLine {
+    if faceplate.working != nil { return .working }
+    if faceplate.nextTitle != nil && !isRecording { return .title }
+    return .none
+  }
+
+  private func clock(compact: Bool) -> some View {
+    let size: CGFloat = compact ? 27 : 34
+    return Group {
+      if let working = faceplate.working {
+        Text(working.duration)
+          .opacity(working.label == "STARTING" ? 0.35 : 1)
+          .accessibilityLabel("\(working.label.capitalized), \(working.duration) recorded")
+      } else {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+          Text(
+            MarkdownExporter.timestamp(
+              isRecording ? context.date.timeIntervalSince(startedAt ?? context.date) : 0)
+          )
+          .contentTransition(.identity)
+          .opacity(isRecording ? 1 : 0.35)
+        }
+        .accessibilityLabel("Recording duration")
+        .accessibilityHidden(!isRecording)
+      }
     }
-    if faceplate.nextTitle != nil && !isRecording {
-      return NSFont.systemFont(ofSize: 12, weight: .medium).capHeight
+    .font(.system(size: size, weight: .light, design: .monospaced))
+    .tracking(-1.5)
+    .padding(.leading, -RecorderClockOptics.inset(size: size))
+    // Centre the digits' ink beside the key. The line box carries descender
+    // space the digits never use, which would leave the clock low.
+    .alignmentGuide(VerticalAlignment.center) { d in
+      d[.lastTextBaseline] - ClockLine.clockFont(compact: compact).capHeight / 2
     }
-    return NSFont.monospacedSystemFont(ofSize: compact ? 27 : 34, weight: .light).capHeight
+  }
+
+  @ViewBuilder private func lineAboveClock(compact: Bool) -> some View {
+    Group {
+      if let working = faceplate.working {
+        Text(working.label).font(.system(size: 9, weight: .semibold)).tracking(1.4)
+          .foregroundStyle(.secondary)
+      } else if let title = faceplate.nextTitle, !isRecording {
+        // The next recording's name: typed here, or filled in from a chosen
+        // calendar meeting.
+        RecorderTitleField(
+          title: title, fromCalendar: faceplate.nextTitleFromCalendar,
+          editing: $namingRecording
+        ) { faceplate.onTape(.unprepare) }
+      }
+    }
+    .frame(width: 260, alignment: .leading)
+    // Its baseline sits a fixed distance above the clock's capitals, whether
+    // the name is a label or a field.
+    .alignmentGuide(.firstTextBaseline) { d in
+      d[.firstTextBaseline] + ClockLine.baselineRise(for: aboveClock, compact: compact)
+    }
   }
 
   /// The compact layout: meters, timer and key in one narrow bar.
@@ -381,7 +412,7 @@ private struct RecordingMeter<Source: View>: View {
       VUDial(amount: level.amount(at: now), compact: compact)
         .frame(height: compact ? 88 : 106)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: level.amount(at: now))
-      if isRecording && !showsLiveSource {
+      if isRecording {
         // Centred on the capitals; the reading below starts where the words do.
         HStack(alignment: .center, spacing: Self.statusGap) {
           Circle().fill(
@@ -394,6 +425,15 @@ private struct RecordingMeter<Source: View>: View {
           Text(level.status(at: now))
             .font(.system(size: compact ? 9 : 10))
             .foregroundStyle(clipping ? Color.orange : Color.secondary)
+            .lineLimit(1)
+            .layoutPriority(1)
+          if showsLiveSource {
+            Spacer(minLength: 2)
+            source
+              .font(.system(size: compact ? 9 : 10))
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
         }
       } else {
         source
@@ -401,11 +441,6 @@ private struct RecordingMeter<Source: View>: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
-      Text(receiving ? "\(Int(level.decibels)) dBFS" : "— dBFS")
-        .font(.system(size: compact ? 10 : 11, weight: .medium, design: .monospaced))
-        .foregroundStyle(.secondary)
-        .padding(.top, -5)
-        .padding(.leading, isRecording ? Self.statusDot + Self.statusGap : 0)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: isRecording && !showsLiveSource ? .ignore : .contain)
@@ -666,6 +701,40 @@ private struct TransportButtonBody: View {
 /// The clock's digits carry more space before their ink than the 12-point
 /// labels above them, so the clock reads as indented. Pull it left by the
 /// difference so both edges of ink line up.
+/// The line above the recorder's clock and the clock's resulting position,
+/// measured from the fonts so each state lands in the same place every time.
+enum ClockLine: Equatable {
+  case none, title, working
+
+  static func clockFont(compact: Bool) -> NSFont {
+    .monospacedSystemFont(ofSize: compact ? 27 : 34, weight: .light)
+  }
+
+  static func lineFont(for line: ClockLine) -> NSFont {
+    line == .working
+      ? .systemFont(ofSize: 9, weight: .semibold) : .systemFont(ofSize: 12, weight: .medium)
+  }
+
+  /// From the line's baseline down to the clock's capitals: the line's
+  /// descender, a 2 pt gap, and the space above the digits in the clock's line box.
+  static func gap(for line: ClockLine, compact: Bool) -> CGFloat {
+    let clock = clockFont(compact: compact)
+    return -lineFont(for: line).descender + 2 + (clock.ascender - clock.capHeight)
+  }
+
+  /// How far the line's baseline sits above the clock's baseline.
+  static func baselineRise(for line: ClockLine, compact: Bool) -> CGFloat {
+    gap(for: line, compact: compact) + clockFont(compact: compact).capHeight
+  }
+
+  /// How far the clock moves down so the line and the clock, together, are
+  /// centred beside the key.
+  static func shift(for line: ClockLine, compact: Bool) -> CGFloat {
+    guard line != .none else { return 0 }
+    return ((lineFont(for: line).capHeight + gap(for: line, compact: compact)) / 2).rounded()
+  }
+}
+
 enum RecorderClockOptics {
   static func inset(size: CGFloat) -> CGFloat {
     let clock = NSFont.monospacedSystemFont(ofSize: size, weight: .light)

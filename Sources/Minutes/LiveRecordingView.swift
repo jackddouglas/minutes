@@ -13,6 +13,7 @@ struct LiveRecordingView: View {
     ) {
       Text(model.audioSourceName)
     }
+    .microphoneSource { Text(model.microphoneName) }
     .faceplate(faceplate)
     .task {
       while !Task.isCancelled && model.isRecording {
@@ -43,12 +44,12 @@ struct ReadyRecorderView<SystemSource: View, Accessory: View>: View {
     } accessory: {
       accessory
     }
+    .microphoneSource { MicrophoneMenu(model: model).disabled(model.isBusy) }
     .faceplate(faceplate)
-    .task(id: previewing) {
-      guard previewing else {
-        model.stopMicrophonePreview()
-        return
-      }
+    // A new input restarts the preview on it.
+    .task(id: previewing ? model.microphoneDeviceID ?? "" : nil) {
+      model.stopMicrophonePreview()
+      guard previewing else { return }
       await model.startMicrophonePreview()
       while !Task.isCancelled {
         await model.refreshPreviewLevel()

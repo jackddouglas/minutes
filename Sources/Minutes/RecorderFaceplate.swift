@@ -8,6 +8,8 @@ import SwiftUI
 struct RecorderFaceplate {
   var speakers: Binding<Int>?
   var speakersEnabled = true
+  /// A microphone-only recording counts everyone in the room, you included.
+  var speakersIncludeYou = false
   var tape: RecorderTape?
   var onTape: (RecorderTape.Action) -> Void = { _ in }
   /// Shown in the timer window while the last recording is processed.
@@ -136,10 +138,13 @@ enum RecorderWorkingLabel {
 struct RecorderSpeakersMenu: View {
   @Binding var count: Int
   var isEnabled: Bool
+  var includesYou = false
+
+  private var name: String { includesYou ? "Speakers" : "Other participants" }
 
   var body: some View {
     Menu {
-      Picker("Other participants", selection: $count) {
+      Picker(name, selection: $count) {
         Text("Automatic").tag(0)
         Divider()
         ForEach(1...max(RecorderSpeakers.maximum, count), id: \.self) { value in
@@ -159,8 +164,8 @@ struct RecorderSpeakersMenu: View {
     }
     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
     .disabled(!isEnabled)
-    .help("Other participants, excluding you")
-    .accessibilityLabel("Other participants")
+    .help(includesYou ? "Everyone speaking, including you" : "Other participants, excluding you")
+    .accessibilityLabel(name)
     .accessibilityValue(count == 0 ? "Automatic" : "\(count)")
   }
 }
