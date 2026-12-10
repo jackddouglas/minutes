@@ -62,9 +62,16 @@ actor TranscriptionService {
         await progress("Identifying voices in the meeting…")
         let diarizer = OfflineDiarizerManager(config: diarizationConfig)
         diarizer.initialize(models: speakerModels)
-        let diarization = try await diarizer.process(audio)
+        // The diarizer finds no turns in short clips that recognition still
+        // hears clearly. Keep the words rather than failing the recording.
+        let segments: [TimedSpeakerSegment]
+        do {
+          segments = try await diarizer.process(audio).segments
+        } catch OfflineDiarizationError.noSpeechDetected {
+          segments = []
+        }
         var labels: [String: String] = [:]
-        let spans = diarization.segments.sorted { $0.startTimeSeconds < $1.startTimeSeconds }.map {
+        let spans = segments.sorted { $0.startTimeSeconds < $1.startTimeSeconds }.map {
           segment in
           if labels[segment.speakerId] == nil {
             labels[segment.speakerId] = "Speaker \(labels.count + 1)"
@@ -74,7 +81,9 @@ actor TranscriptionService {
             end: Double(segment.endTimeSeconds))
         }
         utterances += SpeakerAlignment.align(
-          words: meetingWords, spans: spans, offset: roomRecording ? tracks.microphoneOffset : tracks.remoteOffset)
+          words: meetingWords, spans: spans,
+          offset: roomRecording ? tracks.microphoneOffset : tracks.remoteOffset,
+          fixedSpeaker: spans.isEmpty ? Self.singleSpeaker : nil)
       }
     }
     if !roomRecording, let microphone = tracks.microphone {
@@ -87,6 +96,10 @@ actor TranscriptionService {
     }
     return utterances.sorted { $0.start < $1.start }
   }
+
+  /// Who speaks when the diarizer separates no voices: one speaker, labelled
+  /// as the diarizer labels its first.
+  static let singleSpeaker = "Speaker 1"
 
   static func diarizationConfig(_ options: TranscriptionOptions) throws -> OfflineDiarizerConfig {
     if let count = options.expectedSystemSpeakers, !(1...20).contains(count) {

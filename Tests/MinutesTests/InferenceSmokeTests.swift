@@ -114,3 +114,25 @@ func pairedImportTranscribesBothVoices() async throws {
   #expect(markdown.contains("**You**"))
   #expect(markdown.contains("**Speaker 1**"))
 }
+
+// A clip too short for the diarizer to find turns still keeps its words.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MINUTES_INFERENCE_SMOKE"] == "1"))
+func shortRoomRecordingKeepsItsWords() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+    "minutes-short-room-\(UUID().uuidString)", isDirectory: true)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let audio = directory.appendingPathComponent("short.aiff")
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+  process.arguments = ["-v", "Daniel", "-o", audio.path, "Hello, can you hear me?"]
+  try process.run()
+  process.waitUntilExit()
+
+  let tracks = AudioTracks(
+    remote: nil, microphone: audio, remoteOffset: 0, diarizeMicrophone: true, microphoneOffset: 0)
+  let utterances = try await TranscriptionService().transcribe(tracks) { _ in }
+  #expect(!utterances.isEmpty)
+  #expect(utterances.allSatisfy { $0.speaker == TranscriptionService.singleSpeaker })
+  #expect(utterances.map(\.text).joined(separator: " ").lowercased().contains("hear me"))
+}
