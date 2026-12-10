@@ -1,8 +1,8 @@
 import AppKit
 
 /// The menu bar item: the recorder's face, reduced to a body, a grille of six
-/// holes and the record key. The top-right hole is the recorder's light, lit
-/// orange while recording; while busy the holes fill in turn.
+/// holes and the record key. The key fills red while recording. While busy,
+/// the grille holes light in turn.
 ///
 /// Drawn on an 18 pt square. Holes are 1.5 pt across with centres on quarter
 /// points, so at 2x each is a 3 px dot centred on a pixel; the 1 pt outline
@@ -16,21 +16,18 @@ enum MenuBarGlyph {
   }
 
   static let size = NSSize(width: 18, height: 18)
-  /// Holes in the order they light while busy; the light is third.
+  /// Holes in the order they light while busy.
   static let holes: [CGPoint] = [
     CGPoint(x: 6.75, y: 4.25), CGPoint(x: 9.25, y: 4.25), CGPoint(x: 11.75, y: 4.25),
     CGPoint(x: 6.75, y: 6.75), CGPoint(x: 9.25, y: 6.75), CGPoint(x: 11.75, y: 6.75),
   ]
-  static let lightIndex = 2
   /// Each hole lights in turn, then all six hold for a beat.
   static let busyFrames = 7
   /// Shown instead of the sequence when Reduce Motion is on: the top row lit.
   static let stillBusyFrame = 2
 
   private static let holeRadius: CGFloat = 0.75
-  private static let lightRadius: CGFloat = 1.05
   private static let unlitAlpha: CGFloat = 0.25
-  static let lightColor = NSColor(srgbRed: 0.91, green: 0.27, blue: 0.12, alpha: 1)
 
   /// Whether a hole is lit in a state. Idle and recording light every hole.
   static func isLit(hole index: Int, in state: State) -> Bool {
@@ -59,17 +56,19 @@ enum MenuBarGlyph {
 
     for (index, centre) in holes.enumerated() {
       let lit = isLit(hole: index, in: state)
-      let isLight = index == lightIndex && state == .recording
-      let radius = isLight ? lightRadius : holeRadius
-      (isLight ? lightColor : lit ? ink : ink.withAlphaComponent(unlitAlpha)).setFill()
-      let size = radius * 2
+      (lit ? ink : ink.withAlphaComponent(unlitAlpha)).setFill()
+      let size = holeRadius * 2
       NSBezierPath(
-        ovalIn: NSRect(x: centre.x - radius, y: centre.y - radius, width: size, height: size)
+        ovalIn: NSRect(x: centre.x - holeRadius, y: centre.y - holeRadius, width: size, height: size)
       ).fill()
     }
 
     let key = NSBezierPath(ovalIn: NSRect(x: 9.25 - 2.4, y: 12.25 - 2.4, width: 4.8, height: 4.8))
     key.lineWidth = 1
+    if state == .recording {
+      NSColor.systemRed.set()
+      key.fill()
+    }
     key.stroke()
   }
 }
